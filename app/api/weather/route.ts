@@ -61,6 +61,9 @@ export async function GET(req: NextRequest) {
       snow1h: Number(weather.snow?.['1h'] ?? 0),
       clouds: Number(weather.clouds?.all ?? 0),
       temp: typeof weather.main?.temp === 'number' ? weather.main.temp : null,
+      // 現地時刻（UTC からの秒）と視程（m、最大 10000）。窓の空と霧に使う
+      timezone: Number(weather.timezone ?? 0),
+      visibility: typeof weather.visibility === 'number' ? weather.visibility : null,
       humidity: typeof weather.main?.humidity === 'number' ? weather.main.humidity : null,
       description: weather.weather?.[0]?.description ?? null,
     }

@@ -1,8 +1,8 @@
 'use client'
 
-import { Suspense } from 'react'
+import { Suspense, type RefObject } from 'react'
 import { Canvas } from '@react-three/fiber'
-import { CrystalCoral } from './CrystalCoral'
+import { SeaWindow } from './SeaWindow'
 import { MarineSnow } from './MarineSnow'
 import { ResonanceHeatmap } from './ResonanceHeatmap'
 import { CompanionLights } from './CompanionLights'
@@ -37,6 +37,17 @@ export interface DeepSeaCanvasProps {
   surfaceOutro?: number
   /** 「沈める」たびに増える数 */
   sinkPulse?: number
+  snowAmount?: number
+  /** 霧の濃さ 0..1 */
+  fog?: number
+  /** その海の太陽の高度（度） */
+  sunAltitude?: number
+  /** 天気を取得できたか。できるまで窓には何も映さない */
+  seaReady?: boolean
+  /** 窓の上に文字を重ねるときは暗くする */
+  windowDim?: boolean
+  /** 入口の画面で、窓を置く場所 */
+  windowSlotRef?: RefObject<HTMLDivElement | null>
 }
 
 export function DeepSeaCanvas(props: DeepSeaCanvasProps) {
@@ -56,7 +67,7 @@ export function DeepSeaCanvas(props: DeepSeaCanvasProps) {
             outro={props.surfaceOutro || 0}
           />
 
-          <CrystalCoral {...props} />
+          <SeaWindow {...props} />
 
           <MarineSnow
             variant="near"
