@@ -32,7 +32,6 @@ import { useOpenedFromPush, usePushReminder } from '@/hooks/usePushReminder'
 import { ReminderControl } from '@/components/ReminderControl'
 import { PUSH_PUBLIC_KEY, localMinuteOfDay } from '@/lib/push/shared'
 import { shareDiveCard, xShareUrl, type DiveCardInfo } from '@/lib/share/diveCard'
-import { TIP_ENABLED, TIP_URL } from '@/lib/legal'
 import { releaseThoughts, saveThought, type SunkThought } from '@/lib/thoughts'
 import { useSelfSeed } from '@/hooks/useSelfSeed'
 import { RestoreMemoryModal } from '@/components/auth/RestoreMemoryModal'
@@ -717,7 +716,7 @@ const MODE_LABELS: Record<FathomMode, string> = {
   sleep: '睡眠',
 }
 
-// 浮上画面の「記録を残す・シェアする・応援する」
+// 浮上画面の「記録を残す・シェアする」
 function DiveShareActions({ info }: { info: DiveCardInfo }) {
   const [status, setStatus] = useState<string | null>(null)
   const linkStyle: React.CSSProperties = { textTransform: 'none', letterSpacing: '0.1em', fontSize: 11, padding: '4px 0' }
@@ -740,16 +739,6 @@ function DiveShareActions({ info }: { info: DiveCardInfo }) {
         </a>
       </div>
       {status ? <div className="font-mincho" style={{ fontSize: 10, opacity: 0.5 }}>{status}</div> : null}
-      {TIP_ENABLED && TIP_URL ? (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, marginTop: 6 }}>
-          <a className="hud-btn" style={{ ...linkStyle, color: 'rgba(143, 216, 255, 0.85)' }} href={TIP_URL} target="_blank" rel="noopener noreferrer">
-            <span className="font-mincho">この海の灯りを保つ（¥100〜）</span>
-          </a>
-          <a href="/legal" target="_blank" rel="noopener noreferrer" style={{ fontSize: 9, opacity: 0.35, letterSpacing: '0.05em' }}>
-            特定商取引法に基づく表記
-          </a>
-        </div>
-      ) : null}
     </div>
   )
 }
@@ -1256,17 +1245,6 @@ export function FathomApp() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [canSink, sinkThought])
 
-  // Stripe の支払い完了後に ?thanks=1 で戻ってきたら、ひとことお礼を出す
-  const [showThanks, setShowThanks] = useState(false)
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    if (!params.has('thanks')) return
-    setShowThanks(true)
-    window.history.replaceState(null, '', window.location.pathname)
-    const id = window.setTimeout(() => setShowThanks(false), 8000)
-    return () => window.clearTimeout(id)
-  }, [])
-
   // タブが裏にあるとき用の通知。定時潜航に参加している人にだけ、時刻の節目で出す
   const notifications = useDiveNotifications()
   const { notify } = notifications
@@ -1557,12 +1535,6 @@ export function FathomApp() {
               <SunkSummary count={lastDive?.sunk ?? 0} thoughts={diveThoughts} onRelease={handleReleaseThoughts} />
               {lastDive ? <DiveShareActions info={lastDive} /> : null}
             </div>
-          </div>
-        ) : null}
-
-        {showThanks ? (
-          <div className="font-mincho" style={{ position: 'absolute', top: 72, left: 0, right: 0, textAlign: 'center', fontSize: 13, letterSpacing: '0.1em', color: 'rgba(143, 216, 255, 0.9)' }}>
-            灯りをありがとう。深海が、少しだけ明るくなりました。
           </div>
         ) : null}
 
