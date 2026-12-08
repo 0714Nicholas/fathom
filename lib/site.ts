@@ -1,4 +1,5 @@
 import { PORTS } from '@/lib/scene/ports'
+import { NIGHTLY_HOUR_JST } from '@/lib/schedule/diveSchedule'
 
 // 独自ドメインに移したら Vercel の環境変数 NEXT_PUBLIC_SITE_URL を設定する
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://minasoko.vercel.app').replace(/\/$/, '')
@@ -10,4 +11,4 @@ export const SITE_TITLE = 'Minasoko（みなそこ）— 世界の果ての海�
 
 export const SITE_TAGLINE = '世界の果ての「いま」の天気が、深海の景色と音を変える。'
 
-export const SITE_DESCRIPTION = `毎時 :00 と :30 に、世界の果て${PORTS.length}の海の「いま」へみんなで25分潜る、ポモドーロ式の集中タイマー。風・雨・気温で変わる深海の音はすべてブラウザで生成。登録不要。`
+export const SITE_DESCRIPTION = `毎晩${NIGHTLY_HOUR_JST}時、世界の果て${PORTS.length}の海の「いま」へみんなで25分潜る集中タイマー。ほかの時間も、毎時 :00 と :30 に始まる潜航にいつでも入れる。風・雨・気温で変わる深海の音はすべてブラウザで生成。登録不要。`

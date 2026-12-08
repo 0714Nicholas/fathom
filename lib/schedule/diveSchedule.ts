@@ -52,6 +52,32 @@ export function getScheduleState(now: number = Date.now()): ScheduleState {
   }
 }
 
+// みんなの潜航：毎晩 1 回だけを「みんなで集まる時刻」にする。
+// 1 日 48 回のどこに来てもよいと、人が少ないうちは誰とも重ならないため。
+// 同じ時刻でも日ごとに海が変わる（24 時間で 18 ずつ進み、25 と互いに素なので 25 夜で一巡する）
+// 時刻を変えるときは、この数字（日本時間、9〜23）だけを変える
+export const NIGHTLY_HOUR_JST = 22
+const NIGHTLY_START_UTC_MS = (NIGHTLY_HOUR_JST - 9) * HOUR_MS
+const DAY_MS = 24 * HOUR_MS
+
+export type NightlyDive = {
+  /** before = まだ先、gathering = 開始 5 分前から水面で集合、diving = 潜航中 */
+  phase: 'before' | 'gathering' | 'diving'
+  startsAt: number
+  port: FathomPort
+}
+
+export function isNightlyDive(diveStartsAt: number): boolean {
+  return diveStartsAt % DAY_MS === NIGHTLY_START_UTC_MS
+}
+
+export function getNightlyDive(now: number = Date.now()): NightlyDive {
+  const today = Math.floor(now / DAY_MS) * DAY_MS + NIGHTLY_START_UTC_MS
+  const startsAt = now < today + SCHEDULED_DIVE_MS ? today : today + DAY_MS
+  const phase = now >= startsAt ? 'diving' : startsAt - now <= SCHEDULED_BREAK_MS ? 'gathering' : 'before'
+  return { phase, startsAt, port: portForTime(startsAt) }
+}
+
 export function formatClockTime(ms: number): string {
   return new Date(ms).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
 }

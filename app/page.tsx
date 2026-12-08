@@ -1,4 +1,5 @@
 import { FathomApp } from '@/components/FathomApp'
+import { NIGHTLY_HOUR_JST } from '@/lib/schedule/diveSchedule'
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from '@/lib/site'
 
 const structuredData = {
@@ -22,7 +23,7 @@ export default function Page() {
         <h1>{SITE_TITLE}</h1>
         <p>{SITE_DESCRIPTION}</p>
         <p>
-          定時潜航では、毎時 :00 と :30 に全員で同じ海へ25分潜り、5分浮上して休憩します。潜る海は1時間ごとに変わります。
+          毎晩{NIGHTLY_HOUR_JST}時（日本時間）に、みんなで同じ海へ25分潜ります。ほかの時間も毎時 :00 と :30 に潜航が始まり、25分潜って5分休憩します。潜る海は1時間ごとに変わります。
           途中からの合流もでき、ソロ潜航では好きな海を選んで瞑想・睡眠・90分の集中にも使えます。
           現地の風・雨・気温・雲の実データが深海の音と映像に反映され、音はブラウザ上でリアルタイムに生成されます。
         </p>

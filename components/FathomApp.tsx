@@ -21,7 +21,7 @@ import {
   SCHEDULED_BREAK_MS,
   SCHEDULED_DIVE_MS,
   formatClockTime,
-  getScheduleState,
+  getNightlyDive, getScheduleState, isNightlyDive,
   type ScheduleState,
 } from '@/lib/schedule/diveSchedule'
 import { useDiveSchedule } from '@/hooks/useDiveSchedule'
@@ -57,6 +57,14 @@ function remainingSessionMs(mode: FathomMode, elapsedMs: number): number {
   }
   const total = mode === 'focus' ? FOCUS_MS : SLEEP_MS
   return Math.max(0, total - elapsedMs)
+}
+
+// 「あと 3時間12分」。1 分未満は切り上げる
+function formatWait(ms: number): string {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000))
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  return h > 0 ? `${h}時間${m > 0 ? `${m}分` : ''}` : `${m}分`
 }
 
 function formatClock(ms: number): string {
@@ -223,8 +231,16 @@ const hudStyles = `
 
   .scheduled-status {
     display: flex; flex-direction: column; align-items: center; gap: 6px;
-    margin: 28px 0 20px;
+    margin: 16px 0;
   }
+  /* みんなの潜航の時刻。入口の画面でいちばん大きく見せる */
+  .nightly-time {
+    display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;
+    font-family: monospace; font-size: 34px; line-height: 1.2; letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.95); text-shadow: 0 0 12px rgba(143, 216, 255, 0.35);
+  }
+  .nightly-time .font-mincho { font-size: 15px; }
+  .nightly-reminder { margin-bottom: 20px; }
   .scheduled-clock {
     font-family: monospace; font-size: 15px; letter-spacing: 0.14em;
     color: rgba(255, 255, 255, 0.9);
@@ -316,7 +332,9 @@ const hudStyles = `
     .landing-stage::after { min-height: 10px; }
     .landing-intro { padding-bottom: 8px; font-size: 12px; line-height: 1.7; }
     .beacon-slider { margin: 0; }
-    .scheduled-status { gap: 4px; margin: 12px 0 8px; }
+    .scheduled-status { gap: 4px; margin: 8px 0; }
+    .nightly-time { font-size: 26px; margin-bottom: 4px; }
+    .nightly-reminder { margin-bottom: 8px; }
   }
 
   /* 横向きの短い画面では、操作を左右の2列に分ける */
@@ -452,40 +470,60 @@ function ScheduledDiveStage({ schedule, weather, othersDiving, othersWaiting, we
   isLeaving: boolean
 }) {
   const isDiving = schedule.phase === 'diving'
+  const others = isDiving ? othersDiving : othersWaiting
+  // schedule が 1 秒ごとに変わるので、描画のたびに計算し直せばよい
+  const now = Date.now()
+  const nightly = getNightlyDive(now)
+  const isNightly = nightly.phase !== 'before'
+  const nightlyTime = formatClockTime(nightly.startsAt)
+  const isToday = new Date(nightly.startsAt).toDateString() === new Date(now).toDateString()
+
+  const weatherLine = (
+    <div style={{ fontSize: 10, fontFamily: 'monospace', letterSpacing: '0.12em', opacity: 0.65, height: 14 }}>
+      {weather ? (
+        <>
+          {weather.word ? <span className="font-mincho sea-word">{weather.word}</span> : null}
+          {`風 ${weather.windSpeed.toFixed(1)} m/s · ${weather.temp.toFixed(1)}°C`}
+        </>
+      ) : '海面の天気を受信中...'}
+    </div>
+  )
+
   return (
     <div aria-hidden={isLeaving} className="landing-stage" style={{ opacity: isLeaving ? 0 : 1 }}>
-      <LandingIntro sub={['25分、いまの海の水底へ。', '毎時 :00 と :30 に、みんなで潜る。']} />
+      <LandingIntro sub={['25分、いまの海の水底へ。', `毎晩 ${nightlyTime} に、みんなで潜る。`]} />
 
       <div className="landing-inner">
         <div className="landing-col">
-          <div className="signal-text locked" style={{ marginBottom: 8 }}>
-            [ {formatClockTime(schedule.diveStartsAt)} の定時潜航 ]
+          <div className="signal-text locked" style={{ marginBottom: 8 }}>[ みんなの潜航 ]</div>
+          <div className="nightly-time">
+            <span className="font-mincho">{isToday ? '今夜' : '明日'}</span>{nightlyTime}
           </div>
           <div className="font-mincho" style={{ fontSize: 13, opacity: 0.85, marginBottom: 6 }}>
-            {schedule.port.label}
+            {nightly.port.label}
           </div>
-          <div style={{ fontSize: 10, fontFamily: 'monospace', letterSpacing: '0.12em', opacity: 0.65, height: 14 }}>
-            {weather ? (
-              <>
-                {weather.word ? <span className="font-mincho sea-word">{weather.word}</span> : null}
-                {`風 ${weather.windSpeed.toFixed(1)} m/s · ${weather.temp.toFixed(1)}°C`}
-              </>
-            ) : '海面の天気を受信中...'}
-          </div>
+          {isNightly ? weatherLine : null}
 
           <div className="scheduled-status">
             <div className="scheduled-clock">
-              {isDiving ? `潜航中 ・ 残り ${formatClock(schedule.remainingInPhase)}` : `まもなく潜航 ・ あと ${formatClock(schedule.remainingInPhase)}`}
+              {!isNightly
+                ? `あと ${formatWait(nightly.startsAt - now)}`
+                : isDiving
+                  ? `潜航中 ・ 残り ${formatClock(schedule.remainingInPhase)}`
+                  : `まもなく潜航 ・ あと ${formatClock(schedule.remainingInPhase)}`}
             </div>
-            <div className="font-mincho scheduled-count">
-              {diveCountLabel(schedule.phase, isDiving ? othersDiving : othersWaiting)}
-            </div>
+            {isNightly ? (
+              <div className="font-mincho scheduled-count">{diveCountLabel(schedule.phase, others)}</div>
+            ) : null}
             {weeklyDivers ? (
               <div className="font-mincho" style={{ fontSize: 11, letterSpacing: '0.1em', opacity: 0.65 }}>
                 今週 {weeklyDivers}人が潜りました
               </div>
             ) : null}
           </div>
+
+          {/* みんなの潜航まで間があるときは、いま始めるより先に「その時刻に呼んでもらう」を置く */}
+          {!isNightly ? <div className="nightly-reminder">{notifyToggle}</div> : null}
         </div>
 
         <div className="landing-col">
@@ -496,21 +534,32 @@ function ScheduledDiveStage({ schedule, weather, othersDiving, othersWaiting, we
             disabled={isLeaving}
             style={{ position: 'relative', margin: '8px 0' }}
           >
-            <span className="descend-word">{isDiving ? 'join' : 'descend'}</span>
+            <span className="descend-word">{isNightly && isDiving ? 'join' : 'descend'}</span>
           </button>
 
-          <div className="font-mincho" style={{ marginTop: 'var(--landing-gap-m)', letterSpacing: '0.12em', fontSize: '11px', opacity: 0.65, textAlign: 'center' }}>
-            {isDiving ? '途中から合流して、残りの時間を一緒に潜る' : '水面で待って、時間になったら一緒に潜る'}
+          <div className="font-mincho" style={{ marginTop: 'var(--landing-gap-s)', letterSpacing: '0.12em', fontSize: '11px', opacity: 0.75, textAlign: 'center', lineHeight: 1.8 }}>
+            {isNightly
+              ? (isDiving ? '途中から合流して、残りの時間を一緒に潜る' : '水面で待って、時間になったら一緒に潜る')
+              : (
+                <>
+                  待たずに、いま{shortPlaceName(schedule.port.label)}へ潜る<br />
+                  {isDiving
+                    ? `残り ${formatClock(schedule.remainingInPhase)}`
+                    : `${formatClock(schedule.remainingInPhase)} 後に始まります`}
+                  {others > 0 ? ` ・ いま ${others}人` : ''}
+                </>
+              )}
           </div>
+          {!isNightly ? <div style={{ marginTop: 6 }}>{weatherLine}</div> : null}
 
-          <div style={{ marginTop: 'var(--landing-gap-s)' }}>{notifyToggle}</div>
+          {isNightly ? <div style={{ marginTop: 'var(--landing-gap-s)' }}>{notifyToggle}</div> : null}
 
           <button
             type="button"
             className="hud-btn landing-link"
             onClick={onSolo}
             disabled={isLeaving}
-            style={{ marginTop: 'var(--landing-gap-l)', fontSize: 11, letterSpacing: '0.12em', textTransform: 'none' }}
+            style={{ marginTop: 'var(--landing-gap-m)', fontSize: 11, letterSpacing: '0.12em', textTransform: 'none' }}
           >
             <span className="font-mincho">ひとりで潜る（瞑想・睡眠・90分集中）</span>
           </button>
@@ -1224,12 +1273,8 @@ export function FathomApp() {
   // 毎日の潜航通知。オンにすると、タブが裏にあるときの通知も一緒にオンになる
   const reminder = usePushReminder({ seed: selfId, onEnabled: notifications.enable, onDisabled: notifications.disable })
   const joinedScheduled = fathomMode === 'scheduled' && (hasDescended || scheduledWaiting)
-  // 浮上中は「いま潜り終えた時刻」、それ以外は「これから潜る時刻」を勧める
-  const reminderSuggestion = localMinuteOfDay(
-    sessionPhase === 'interval' && joinedScheduled
-      ? schedule.diveStartsAt - (SCHEDULED_DIVE_MS + SCHEDULED_BREAK_MS)
-      : schedule.diveStartsAt,
-  )
+  // みんなが集まる時刻を勧める（ほかの時刻にも変えられる）
+  const reminderSuggestion = localMinuteOfDay(getNightlyDive().startsAt)
   // 鍵が未設定のあいだは、今までのタブ内の通知だけを出す
   const notifyToggle = PUSH_PUBLIC_KEY ? (
     <ReminderControl reminder={reminder} suggestedMinute={reminderSuggestion} />
@@ -1541,7 +1586,7 @@ export function FathomApp() {
                 <div style={{ fontFamily: 'monospace', fontSize: 10, letterSpacing: '0.15em', opacity: 0.6, marginBottom: 6 }}>
                   {sessionPhase === 'interval'
                     ? `[ 次の潜航 ${formatClockTime(schedule.diveStartsAt)} ]`
-                    : `[ ${formatClockTime(schedule.diveStartsAt)} の定時潜航 ]`}
+                    : `[ ${formatClockTime(schedule.diveStartsAt)} の${isNightlyDive(schedule.diveStartsAt) ? 'みんなの潜航' : '定時潜航'} ]`}
                 </div>
               ) : null}
               <div className="font-mincho" style={{ fontSize: 12, opacity: 0.8, marginBottom: 6 }}>
