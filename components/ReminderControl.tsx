@@ -8,7 +8,7 @@ type Reminder = ReturnType<typeof usePushReminder>
 
 const DAY_MINUTES = 24 * 60
 
-// 「毎日 21:00 の潜航を知らせる」。押すだけで、いま潜っている時刻に合わせて設定できる
+// 「毎日 22:00 の潜航を知らせる」。押すだけで、みんなが集まる時刻に設定できる
 export function ReminderControl({ reminder, suggestedMinute }: {
   reminder: Reminder
   suggestedMinute: number
@@ -17,7 +17,7 @@ export function ReminderControl({ reminder, suggestedMinute }: {
   const [minute, setMinute] = useState(suggestedMinute)
   const [weekdaysOnly, setWeekdaysOnly] = useState(false)
 
-  // 編集していないときは、保存済みの設定か、いま潜っている時刻に合わせておく
+  // 編集していないときは、保存済みの設定か、勧める時刻に合わせておく
   useEffect(() => {
     if (editing) return
     setMinute(reminder.settings?.remindMinute ?? suggestedMinute)
@@ -29,7 +29,7 @@ export function ReminderControl({ reminder, suggestedMinute }: {
   if (reminder.state === 'needs-install') {
     return (
       <div className="font-mincho reminder-note">
-        ホーム画面に追加すると、毎日の潜航を通知で受け取れます<br />
+        ホーム画面に追加すると、{formatRemindMinute(suggestedMinute)} の潜航を毎晩通知で受け取れます<br />
         （共有 →「ホーム画面に追加」）
       </div>
     )

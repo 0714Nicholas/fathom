@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
 import { PORTS } from '@/lib/scene/ports'
+import { NIGHTLY_HOUR_JST } from '@/lib/schedule/diveSchedule'
 import { SITE_TITLE } from '@/lib/site'
 
 // SNS でシェアされたときのカード画像（ビルド時に一度だけ生成される）
@@ -49,7 +50,7 @@ export default async function OpengraphImage() {
             <span>深海の音と景色になる。</span>
           </div>
           <div style={{ marginTop: 28, fontSize: 28, color: 'rgba(235, 245, 252, 0.72)' }}>
-            毎時 :00 と :30、みんなで潜る集中タイマー
+            {`毎晩${NIGHTLY_HOUR_JST}時、みんなで潜る集中タイマー`}
           </div>
           <div style={{ marginTop: 40, fontSize: 16, letterSpacing: '0.14em', color: 'rgba(143, 216, 255, 0.7)' }}>
             {`LIVE WEATHER FROM ${PORTS.length} REMOTE SEAS · NO SIGN-UP`}

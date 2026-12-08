@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { sendNotification, setVapidDetails, WebPushError } from 'web-push'
-import { portForTime } from '@/lib/schedule/diveSchedule'
+import { isNightlyDive, portForTime } from '@/lib/schedule/diveSchedule'
 import { PUSH_PUBLIC_KEY, REMIND_LEAD_MINUTES } from '@/lib/push/shared'
 import { SITE_URL } from '@/lib/site'
 import { seaCondition, shortPlaceName } from '@/lib/weather/seaCondition'
@@ -121,7 +121,7 @@ function seaText(slotMs: number, weather: SlotWeather): string {
 
 export function reminderMessage(slotMs: number, timeZone: string, weather: SlotWeather): PushMessage {
   return {
-    title: `${clockIn(slotMs, timeZone)} の潜航まであと${REMIND_LEAD_MINUTES}分`,
+    title: `${clockIn(slotMs, timeZone)} の${isNightlyDive(slotMs) ? 'みんなの潜航' : '潜航'}まであと${REMIND_LEAD_MINUTES}分`,
     body: seaText(slotMs, weather),
     url: '/?from=push',
     tag: 'minasoko-reminder',
