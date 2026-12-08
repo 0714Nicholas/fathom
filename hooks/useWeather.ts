@@ -13,6 +13,8 @@ export type WeatherState = {
   clouds: number
   temp: number | null
   humidity: number | null
+  timezone?: number
+  visibility?: number | null
   description: string | null
 }
 

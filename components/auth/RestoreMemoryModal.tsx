@@ -78,7 +78,7 @@ export function RestoreMemoryModal({
           <input
             type="text"
             className="seed-input"
-            placeholder="e.g. silent pale snow 417"
+            placeholder="例：silent pale snow 417"
             value={inputVal}
             onChange={(e) => { setInputVal(e.target.value); setError(false); }}
             autoFocus
@@ -91,18 +91,18 @@ export function RestoreMemoryModal({
                 その記憶は水底で見つかりませんでした。
               </span>
             ) : isRestoring ? (
-              <span style={{ color: 'rgba(255,255,255,0.4)', fontSize: 10, fontFamily: 'monospace', letterSpacing: '0.2em' }}>
-                searching in the deep...
+              <span style={{ color: 'rgba(255,255,255,0.4)', fontSize: 11, letterSpacing: '0.1em' }}>
+                探しています
               </span>
             ) : null}
           </div>
           
           <div style={{ display: 'flex', gap: 32 }}>
             <button type="button" className="hud-btn" onClick={onClose} disabled={isRestoring}>
-              [ cancel ]
+              <span className="font-mincho">やめる</span>
             </button>
             <button type="submit" className="hud-btn" style={{ color: inputVal ? '#8fd8ff' : 'inherit' }} disabled={!inputVal || isRestoring}>
-              [ descend ]
+              <span className="font-mincho">思い出す</span>
             </button>
           </div>
         </form>
