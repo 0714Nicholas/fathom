@@ -35,7 +35,7 @@ export function placeAt(panner: PannerNode, pos: Vec3, at: number, timeConstant 
   }
 }
 
-// from から to へ、duration 秒かけてまっすぐ動かす（泡が昇る、沈めた言葉が落ちていく）
+// from から to へ、duration 秒かけてまっすぐ動かす（泡が昇る、鉢の音が沈んでいく）
 export function glide(panner: PannerNode, from: Vec3, to: Vec3, start: number, duration: number) {
   if (!panner.positionX) {
     panner.setPosition(to.x, to.y, to.z)

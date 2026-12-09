@@ -34,6 +34,10 @@ const fragmentShader = `
   uniform float uDim;     // 文字を重ねるとき 1
   uniform float uCharge;
   uniform float uFlash;
+  uniform float uUnder;   // 潜る・浮上する瞬間に、水の中を見せる割合
+  uniform float uWater;   // 水面の高さ。0 で水平線、1 で視界の上まで沈んだところ
+  uniform float uAbyss;   // 水の中が深みへ暗くなっていく割合
+  uniform float uCover;   // 窓が画面いっぱいに近づいている割合
   varying vec3 vNormal;
 
   float hash(vec2 p) {
@@ -155,15 +159,57 @@ const fragmentShader = `
       }
     }
 
-    // 天気が届くまでは、何も描かれていない水の色
-    col = mix(vec3(0.030, 0.075, 0.115) * (1.1 - p.y * 0.3), col, uReady);
+    // 天気が届くまでは、霧のなかの静かな海。届いたら、ゆっくり晴れていく
+    vec3 mist = mix(vec3(0.045, 0.095, 0.135), vec3(0.11, 0.19, 0.25), smoothstep(-0.9, 0.7, p.y));
+    mist += (fbm(p * 2.2 + vec2(uTime * 0.03, 0.0)) - 0.5) * 0.05;
+    mist = mix(mist, mist * 0.82, smoothstep(0.0, -0.25, p.y - horizon) * 0.6);
+    col = mix(mist, col, uReady);
+
+    // 潜る瞬間・浮上する瞬間：水面を境に、上はいまの空と海、下は水の中。
+    // 水の中は球のゆがみをかけない座標で描く（水面の線がまっすぐ横切るように）
+    if (uUnder > 0.001) {
+      vec2 q = n * 0.85;
+      float yw = mix(horizon, 0.75, uWater) + uAbyss * 0.8 + sin(q.x * 6.0 + uTime * 1.6) * (0.005 + uWind * 0.012);
+      vec3 deep = vec3(0.006, 0.026, 0.045);
+      vec3 shallow = mix(vec3(0.08, 0.22, 0.29), vec3(0.20, 0.48, 0.56), day) * (1.0 - uClouds * 0.30);
+      float g = smoothstep(-1.1, 1.3, q.y);
+      vec3 uw = mix(deep, shallow, g * g);
+      // 水面から差し込む光の筋。曇りや夜は弱い
+      float shaft = pow(noise(vec2(q.x * 4.0 + q.y * 0.9 + uTime * 0.05, uTime * 0.12)), 4.0) * smoothstep(-0.8, 0.9, q.y);
+      uw += vec3(0.45, 0.75, 0.85) * shaft * 0.95 * (0.25 + 0.75 * day) * (1.0 - uClouds * 0.45);
+      // 水面のすぐ下は、空の色を映して明るい
+      float ceiling = exp(-max(yw - q.y, 0.0) * 3.2);
+      float ripple = pow(noise(q * vec2(6.0, 3.0) + vec2(uTime * 0.35, uTime * 0.2)), 2.0);
+      uw += (skyGradient(0.3) * 0.45 + vec3(0.25, 0.42, 0.48) * ripple * 0.6) * ceiling;
+      // 沈んでいく自分の横を、光を含んだ泡が揺れながら昇っていく（手前と奥の 2 層）
+      for (int i = 0; i < 2; i++) {
+        float k = float(i);
+        vec2 bq = q * (8.0 + k * 7.0);
+        bq.y -= uTime * (1.5 + k * 1.0);
+        vec2 bid = floor(bq);
+        float h = hash(bid + k * 13.0);
+        vec2 off = (vec2(hash(bid + 1.7), hash(bid + 3.1)) - 0.5) * 0.5;
+        off.x += sin(uTime * 2.2 + h * 6.28) * 0.10;
+        vec2 bf = fract(bq) - 0.5 - off;
+        float size = mix(0.05, 0.13, hash(bid + 5.3));
+        float body = smoothstep(size, size * 0.15, length(bf));
+        float glint = smoothstep(size * 0.42, 0.0, length(bf - vec2(-0.32, 0.32) * size));
+        float on = step(0.76, h) * (1.0 - uAbyss) * (1.0 - k * 0.35);
+        uw += (vec3(0.55, 0.78, 0.88) * body * 0.20 + vec3(0.92, 0.98, 1.0) * glint * 0.40) * on;
+      }
+      uw = mix(uw, deep * 0.55, uAbyss);
+      vec3 split = mix(col, uw, smoothstep(yw + 0.005, yw - 0.005, q.y));
+      // 水面の線
+      split += vec3(0.70, 0.85, 0.95) * exp(-abs(q.y - yw) * 160.0) * 0.32 * (1.0 - uAbyss);
+      col = mix(col, split, uUnder);
+    }
 
     // 潜るほど、水を通した青い光になる。真っ黒にはしない
     float lum = dot(col, vec3(0.3, 0.59, 0.11));
     col = mix(col, vec3(0.40, 0.86, 1.16) * lum, uDepth * 0.52);
     col *= mix(1.0, 0.80, uDepth);
     // 文字を重ねるときは暗くする。夜の海はもともと暗いので、控えめに
-    col *= mix(1.0, mix(0.62, 0.26, day), uDim);
+    col *= mix(1.0, mix(0.62, 0.26, day), uDim * (1.0 - uCover));
 
     // 深呼吸：吸うと暗く沈み、吐くと青く満ちる
     col *= 1.0 - uCharge * 0.75;
@@ -171,21 +217,26 @@ const fragmentShader = `
 
     // ガラス：縁はなめらかに海へ溶け、ふちにだけ細い光が残る
     float edge = sqrt(r2);
-    col *= 1.0 - smoothstep(0.62, 1.0, edge) * 0.72;
-    col += vec3(0.30, 0.58, 0.78) * pow(edge, 14.0) * (0.22 + 0.20 * max(n.y, 0.0)) * (1.0 - uDim * 0.4);
+    col *= 1.0 - smoothstep(0.62, 1.0, edge) * 0.72 * (1.0 - uCover * 0.6);
+    col += vec3(0.30, 0.58, 0.78) * pow(edge, 14.0) * (0.22 + 0.20 * max(n.y, 0.0)) * (1.0 - uDim * 0.4) * (1.0 - uCover);
     vec2 hl = (n - vec2(-0.40, 0.64)) * mat2(0.82, 0.57, -0.57, 0.82);
-    col += vec3(0.75, 0.90, 1.0) * exp(-dot(hl * vec2(5.0, 13.0), hl * vec2(5.0, 13.0))) * 0.16 * (1.0 - uDim * 0.6);
+    col += vec3(0.75, 0.90, 1.0) * exp(-dot(hl * vec2(5.0, 13.0), hl * vec2(5.0, 13.0))) * 0.16 * (1.0 - uDim * 0.6) * (1.0 - uCover);
 
     gl_FragColor = vec4(col, 1.0 - smoothstep(0.975, 1.0, edge));
   }
 `
 
 const RADIUS = 1.2
+// 潜る瞬間と浮上する瞬間の長さ（秒）。水面を抜ける時刻に、FathomApp が水の音を合わせて鳴らす
+export const DIVE_MOMENT_SECONDS = 7.5
+export const SURFACE_MOMENT_SECONDS = 6.5
+const sm = (x: number, a: number, b: number) => THREE.MathUtils.smoothstep(x, a, b)
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
 
 export function SeaWindow({
   progress = 0, windSpeed = 0, clouds = 0, rainAmount = 0, snowAmount = 0, fog = 0, sunAltitude = 0, seaReady = false,
   windowDim = false, windowSlotRef, resonancePulse = 0, isCharging = false,
-  onChargeStart, onChargeStop, onChargeCancel, isTuning = false,
+  onChargeStart, onChargeStop, onChargeCancel, isTuning = false, divePulse = 0, surfacePulse = 0,
 }: DeepSeaCanvasProps) {
   const groupRef = useRef<THREE.Group>(null)
   const materialRef = useRef<THREE.ShaderMaterial>(null)
@@ -193,11 +244,14 @@ export function SeaWindow({
   const flash = useRef(0)
   const charge = useRef(0)
   const placed = useRef(false)
+  const base = useRef({ x: 0, y: 0, scale: 1 })
+  const seen = useRef({ dive: divePulse, surface: surfacePulse })
+  const moment = useRef<{ kind: 'dive' | 'surface', start: number } | null>(null)
   const { viewport, size } = useThree()
 
   const shaderArgs = useMemo(() => ({
     uniforms: Object.fromEntries(
-      ['uTime', 'uWind', 'uRain', 'uSnow', 'uClouds', 'uFog', 'uSun', 'uReady', 'uDepth', 'uDim', 'uCharge', 'uFlash']
+      ['uTime', 'uWind', 'uRain', 'uSnow', 'uClouds', 'uFog', 'uSun', 'uReady', 'uDepth', 'uDim', 'uCharge', 'uFlash', 'uUnder', 'uWater', 'uAbyss', 'uCover']
         .map((name) => [name, { value: 0 }]),
     ) as Record<string, { value: number }>,
     vertexShader,
@@ -230,11 +284,41 @@ export function SeaWindow({
     ease('uClouds', clouds / 100, speed)
     ease('uFog', fog, speed)
     ease('uSun', sunAltitude, speed)
-    ease('uReady', seaReady && !isTuning ? 1 : 0, 2.2)
+    ease('uReady', seaReady && !isTuning ? 1 : 0, 1.3)
     ease('uDepth', progress, 1)
     ease('uDim', windowDim ? 1 : 0, 1.6)
     u.uCharge.value = charge.current
     u.uFlash.value = flash.current
+
+    // 潜る瞬間：窓が画面いっぱいに近づき、水面を抜けて水の中へ。深みで暗くなり、そこから小さな窓がまた現れる。
+    // 浮上する瞬間はその逆
+    const t = state.clock.elapsedTime
+    if (divePulse !== seen.current.dive) { seen.current.dive = divePulse; moment.current = { kind: 'dive', start: t } }
+    if (surfacePulse !== seen.current.surface) { seen.current.surface = surfacePulse; moment.current = { kind: 'surface', start: t } }
+    let cover = 0
+    let under = 0
+    let water = 0
+    let abyss = 0
+    const m = moment.current
+    if (m?.kind === 'dive') {
+      const d = clamp01((t - m.start) / DIVE_MOMENT_SECONDS)
+      cover = sm(d, 0.02, 0.28) * (1 - sm(d, 0.52, 0.80))
+      under = sm(d, 0.16, 0.26) * (1 - sm(d, 0.56, 0.76))
+      water = sm(d, 0.18, 0.50)
+      abyss = sm(d, 0.44, 0.60)
+      if (d >= 1) moment.current = null
+    } else if (m?.kind === 'surface') {
+      const r = clamp01((t - m.start) / SURFACE_MOMENT_SECONDS)
+      cover = sm(r, 0.0, 0.25) * (1 - sm(r, 0.70, 0.98))
+      under = sm(r, 0.0, 0.10) * (1 - sm(r, 0.60, 0.72))
+      water = 1 - sm(r, 0.28, 0.58)
+      abyss = 1 - sm(r, 0.08, 0.30)
+      if (r >= 1) moment.current = null
+    }
+    u.uCover.value = cover
+    u.uUnder.value = under
+    u.uWater.value = water
+    u.uAbyss.value = abyss
 
     // 入口の画面では文字の間に空けた場所へ置き、潜ると中央へ大きく近づいてくる
     const slot = windowSlotRef?.current?.getBoundingClientRect()
@@ -250,9 +334,15 @@ export function SeaWindow({
     scale *= 1 - charge.current * 0.08 + flash.current * 0.05 + Math.sin(state.clock.elapsedTime * 0.5) * 0.006
     const k = placed.current ? Math.min(1, delta * 2.2) : 1
     placed.current = true
-    group.position.x = THREE.MathUtils.lerp(group.position.x, x, k)
-    group.position.y = THREE.MathUtils.lerp(group.position.y, y, k)
-    group.scale.setScalar(THREE.MathUtils.lerp(group.scale.x, scale, k))
+    const b = base.current
+    b.x = THREE.MathUtils.lerp(b.x, x, k)
+    b.y = THREE.MathUtils.lerp(b.y, y, k)
+    b.scale = THREE.MathUtils.lerp(b.scale, scale, k)
+    // 画面の四隅まで覆う大きさ。カメラより手前に出ないよう上限を置く
+    const coverScale = Math.min(3.9, Math.hypot(viewport.width, viewport.height) / 2) / RADIUS
+    group.position.x = THREE.MathUtils.lerp(b.x, 0, cover)
+    group.position.y = THREE.MathUtils.lerp(b.y, 0, cover)
+    group.scale.setScalar(THREE.MathUtils.lerp(b.scale, coverScale, cover))
   })
 
   return (

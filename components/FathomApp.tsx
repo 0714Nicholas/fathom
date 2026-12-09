@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { DIVE_MOMENT_SECONDS, SURFACE_MOMENT_SECONDS } from '@/components/scene/SeaWindow'
 import { DeepSeaCanvas } from '@/components/scene/DeepSeaCanvas'
 import { useDeepSeaAudio } from '@/hooks/useDeepSeaAudio'
 import {
@@ -32,7 +33,6 @@ import { useOpenedFromPush, usePushReminder } from '@/hooks/usePushReminder'
 import { ReminderControl } from '@/components/ReminderControl'
 import { PUSH_PUBLIC_KEY, localMinuteOfDay } from '@/lib/push/shared'
 import { shareDiveCard, xShareUrl, type DiveCardInfo } from '@/lib/share/diveCard'
-import { releaseThoughts, saveThought, type SunkThought } from '@/lib/thoughts'
 import { useSelfSeed } from '@/hooks/useSelfSeed'
 import { RestoreMemoryModal } from '@/components/auth/RestoreMemoryModal'
 
@@ -128,8 +128,8 @@ const hudStyles = `
   .fathom-logo { 
     position: fixed; top: 32px; left: 0; width: 100%; text-align: center; 
     pointer-events: none; z-index: 100; transition: opacity 2s linear; 
-    letter-spacing: 0.6em; font-size: 13px; font-weight: 300; 
-    color: rgba(255,255,255,0.7); font-family: monospace; 
+    letter-spacing: 0.7em; text-indent: 0.7em; font-size: 13px; font-weight: 400;
+    color: rgba(255,255,255,0.78); font-family: 'Shippori Mincho', "Noto Serif JP", "Yu Mincho", serif;
   }
   .hud-bottom-left { position: absolute; bottom: 40px; left: 32px; text-align: left; font-family: monospace; font-size: 10px; letter-spacing: 0.08em; color: rgba(255,255,255,0.5); pointer-events: auto; }
   .hud-top-right { position: absolute; top: 40px; right: 32px; pointer-events: auto; max-width: 300px; display: flex; flex-direction: column; align-items: flex-end; }
@@ -248,6 +248,18 @@ const hudStyles = `
   .sea-caption-sub { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 1.4em; margin-top: 2px; font-size: 12px; color: rgba(255, 255, 255, 0.68); }
   .hud-top-right .sea-caption-main { font-size: 14px; opacity: 0.85; }
   .hud-top-right .sea-caption-sub { justify-content: flex-end; font-size: 11px; }
+  /* 浮上画面の「この潜航を残す」 */
+  .dive-share { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 22px; }
+  .dive-share-actions { display: flex; align-items: baseline; gap: 18px; }
+  .dive-share-main {
+    padding: 9px 26px; border-radius: 999px; border: 1px solid rgba(143, 216, 255, 0.32);
+    background: rgba(8, 18, 28, 0.42); color: rgba(234, 246, 255, 0.92);
+    font: inherit; font-size: 13px; letter-spacing: 0.16em; cursor: pointer; transition: border-color 0.3s ease, background 0.3s ease;
+  }
+  .dive-share-main:hover { border-color: rgba(143, 216, 255, 0.55); background: rgba(8, 18, 28, 0.6); }
+  .dive-share-sub { font-size: 12px; letter-spacing: 0.12em; color: rgba(255, 255, 255, 0.6); text-decoration: none; }
+  .dive-share-sub:hover { color: rgba(143, 216, 255, 0.95); }
+  .dive-share-status { min-height: 1.6em; font-size: 11px; color: rgba(255, 255, 255, 0.55); }
   .hud-presence { margin-top: 8px; font-size: 12px; color: rgba(143, 216, 255, 0.85); }
   .scheduled-clock {
     font-family: 'Shippori Mincho', "Noto Serif JP", "Yu Mincho", serif; font-size: 16px; letter-spacing: 0.1em;
@@ -259,21 +271,6 @@ const hudStyles = `
   .descend-beacon.in-flow:hover { transform: translateY(-1px); }
   .descend-beacon.in-flow.is-leaving { transform: translateY(8px); }
 
-  .sink-input {
-    width: min(420px, 80vw);
-    background: transparent;
-    border: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-    color: rgba(235, 245, 252, 0.85);
-    font-size: 13px;
-    text-align: center;
-    padding: 6px 4px;
-    outline: none;
-    opacity: 0.45;
-    transition: opacity 0.4s ease, border-color 0.4s ease;
-  }
-  .sink-input:hover, .sink-input:focus { opacity: 1; border-bottom-color: rgba(143, 216, 255, 0.5); }
-  .sink-input::placeholder { color: rgba(255, 255, 255, 0.35); }
 
   .breath-catcher { position: absolute; inset: 0; z-index: 45; touch-action: none; user-select: none; -webkit-user-select: none; }
   .breath-guide {
@@ -321,7 +318,6 @@ const hudStyles = `
     .hud-bottom-right { bottom: 130px; right: 16px; font-size: 8px; max-width: 45vw; }
     .hud-btn { padding: 4px; font-size: 9px; letter-spacing: 0.1em; }
     .hud-btn.hud-clock { padding: 0; font-size: 12px; }
-    .sink-input { width: 100%; max-width: 420px; }
   }
 
   /* 高さが足りない画面では、余白と文字を詰めて収める */
@@ -363,16 +359,11 @@ const hudStyles = `
     .hud-bottom-left { bottom: 14px; left: 16px; }
     .hud-bottom-right { bottom: 12px; right: 16px; }
     .hud-bottom-center { bottom: 8px; }
-    .sink-input { width: min(320px, 38vw); font-size: 11px; }
     .surface-panel, .surface-panel.is-lower { top: 52%; }
     .surface-panel-text { font-size: 13px; line-height: 1.8; }
     .interval-hint { margin-bottom: 2px; }
   }
 
-  /* スマホ・タブレット：入力欄の文字が 16px 未満だと、iPhone が入力のたびに画面を拡大して戻さない */
-  @media (pointer: coarse) {
-    .sink-input { font-size: 16px; letter-spacing: 0.02em; }
-  }
 `
 
 function EdgeResonanceOverlay({ ripples }: { ripples: { id: number, pan: number }[] }) {
@@ -481,7 +472,7 @@ function SeaCaptionText({ place, sea, align = 'center' }: { place: string, sea: 
       <div className="sea-caption-sub">
         {sea
           ? <><span>現地 {sea.clock}　{sea.sky}</span><span>風 {Math.round(sea.windSpeed)}m　{Math.round(sea.temp)}℃</span></>
-          : <span>海面の天気を受信しています</span>}
+          : <span aria-hidden="true">&nbsp;</span>}
       </div>
     </div>
   )
@@ -689,87 +680,32 @@ const MODE_LABELS: Record<FathomMode, string> = {
 }
 
 // 浮上画面の「記録を残す・シェアする」
+// 浮上画面の「この潜航を残す」。スマホでは共有シート（X や Instagram もここから）、PC ではカードを保存する。
+// PC には共有シートがないので、X へ書く道だけ横に添える
 function DiveShareActions({ info }: { info: DiveCardInfo }) {
   const [status, setStatus] = useState<string | null>(null)
-  const linkStyle: React.CSSProperties = { textTransform: 'none', letterSpacing: '0.1em', fontSize: 11, padding: '4px 0' }
+  const [canShareFiles, setCanShareFiles] = useState(false)
+  useEffect(() => {
+    setCanShareFiles(typeof navigator !== 'undefined' && typeof navigator.canShare === 'function')
+  }, [])
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, marginTop: 24 }}>
-      <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', justifyContent: 'center' }}>
+    <div className="dive-share font-mincho">
+      <div className="dive-share-actions">
         <button
           type="button"
-          className="hud-btn"
-          style={linkStyle}
+          className="dive-share-main"
           onClick={async () => {
             const result = await shareDiveCard(info)
-            setStatus(result === 'downloaded' ? '潜航カードを保存しました' : result === 'shared' ? '共有しました' : null)
+            setStatus(result === 'downloaded' ? '潜航カードを保存しました' : result === 'shared' ? '残しました' : null)
           }}
         >
-          <span className="font-mincho">潜航カードを保存</span>
+          この潜航を残す
         </button>
-        <a className="hud-btn" style={linkStyle} href={xShareUrl(info)} target="_blank" rel="noopener noreferrer">
-          <span className="font-mincho">X でシェア</span>
-        </a>
+        {!canShareFiles ? (
+          <a className="dive-share-sub" href={xShareUrl(info)} target="_blank" rel="noopener noreferrer">X に書く</a>
+        ) : null}
       </div>
-      {status ? <div className="font-mincho" style={{ fontSize: 10, opacity: 0.5 }}>{status}</div> : null}
-    </div>
-  )
-}
-
-// 潜航中の「沈める」入力欄。普段は目立たず、触れたときだけ浮かび上がる
-function SinkInput({ onSink }: { onSink: (text: string | null) => void }) {
-  const [value, setValue] = useState('')
-  return (
-    <input
-      type="text"
-      className="sink-input font-mincho"
-      value={value}
-      maxLength={120}
-      placeholder="気になったことを一行だけ書いて、沈める"
-      aria-label="沈めたいことを書いて Enter"
-      onChange={(e) => setValue(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return // 日本語の変換確定の Enter では沈めない
-        if (e.key === 'Enter') {
-          onSink(value.trim() || null)
-          setValue('')
-          e.currentTarget.blur()
-        } else if (e.key === 'Escape') {
-          setValue('')
-          e.currentTarget.blur()
-        }
-      }}
-    />
-  )
-}
-
-// 浮上画面の「今回沈めたもの」。中身は端末の中だけにあり、ここで手放せる
-function SunkSummary({ count, thoughts, onRelease }: { count: number, thoughts: SunkThought[], onRelease: () => void }) {
-  const [open, setOpen] = useState(false)
-  if (count === 0) return null
-  return (
-    <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-      <div className="font-mincho" style={{ fontSize: 12, letterSpacing: '0.1em', opacity: 0.7 }}>
-        今回、{count}つのもやもやを深海に置いてきた
-      </div>
-      {thoughts.length > 0 ? (
-        <>
-          <button type="button" className="hud-btn" style={{ textTransform: 'none', letterSpacing: '0.1em' }} onClick={() => setOpen((v) => !v)}>
-            <span className="font-mincho">{open ? '[ 閉じる ]' : `[ 書いたものを見る（${thoughts.length}） ]`}</span>
-          </button>
-          {open ? (
-            <div style={{ maxWidth: 360, padding: '0 16px', textAlign: 'left' }}>
-              {thoughts.map((t) => (
-                <div key={t.at} className="font-mincho" style={{ fontSize: 12, opacity: 0.6, lineHeight: 1.9 }}>・{t.text}</div>
-              ))}
-              <div style={{ textAlign: 'center', marginTop: 8 }}>
-                <button type="button" className="hud-btn" style={{ textTransform: 'none', letterSpacing: '0.1em' }} onClick={onRelease}>
-                  <span className="font-mincho">[ すべて手放す ]</span>
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </>
-      ) : null}
+      <div className="dive-share-status" aria-live="polite">{status ?? ''}</div>
     </div>
   )
 }
@@ -779,14 +715,8 @@ function NotifyToggle({ state, onEnable, onDisable }: {
   onEnable: () => void
   onDisable: () => void
 }) {
-  if (state === 'unsupported') return null
-  if (state === 'blocked') {
-    return (
-      <div className="font-mincho" style={{ fontSize: 10, opacity: 0.62, letterSpacing: '0.08em' }}>
-        通知はブラウザの設定でオフになっています
-      </div>
-    )
-  }
+  // 通知を断られている人には、何も出さない（ここからは設定を変えられないので、知らせても雑音になる）
+  if (state === 'unsupported' || state === 'blocked') return null
   return (
     <button
       type="button"
@@ -875,10 +805,11 @@ export function FathomApp() {
   // 窓と説明に使う、その海の空。1 分ごとに計算し直せば十分
   const minuteNow = Math.floor(Date.now() / 60_000) * 60_000
   const seaCaption = useMemo<SeaCaption | null>(() => {
-    if (!data || data.temp == null || !seaNow) return null
+    // 海が切り替わって新しい天気を受け取るまでは、前の海の天気を新しい海の名前で見せない
+    if (loading || !data || data.temp == null || !seaNow) return null
     const { lat, lon } = data.coord
     return { word: seaNow.word, sky: skyWord(minuteNow, lat, lon), clock: localClock(minuteNow, data.timezone ?? 0), windSpeed, temp: data.temp }
-  }, [data, minuteNow, seaNow, windSpeed])
+  }, [data, loading, minuteNow, seaNow, windSpeed])
   const sunAltitude = data ? sunPosition(minuteNow, data.coord.lat, data.coord.lon).altitude : 0
   // 視程 10km で霧なし、500m 以下でいちばん濃い
   const fog = data?.visibility != null ? Math.max(0, Math.min(1, (10_000 - data.visibility) / 9_500)) : 0
@@ -927,6 +858,8 @@ export function FathomApp() {
   // 表示設定（時計・音）を復元。以前の音量のつまみで下げた値は、戻す手段がないので使わない
   useEffect(() => {
     if (readPref(CLOCK_PREF_KEY) === 'hidden') setShowClock(false)
+    // 以前の「沈める」でこの端末に残った文は、もう見る場所がないので消しておく
+    try { window.localStorage.removeItem('fathom:sunk-thoughts') } catch { /* noop */ }
     // 音は立体音だけ。聞き比べたいときは URL に ?sound=classic を付けると、今までの音で開ける
     if (new URLSearchParams(window.location.search).get('sound') === 'classic') applySpatial(false)
     // 音の部品を作る前に一度だけ読む
@@ -1031,25 +964,38 @@ export function FathomApp() {
     setResonancePulse((p) => p + 1)
   }, [])
 
+  // 潜る瞬間と浮上する瞬間。窓が水面を抜けるところで、水の音を鳴らす
+  const { triggerSubmerge, triggerSurfacing } = audio
+  const [divePulse, setDivePulse] = useState(0)
+  const [surfacePulse, setSurfacePulse] = useState(0)
+  const startDiveMoment = useCallback(() => {
+    setDivePulse((p) => p + 1)
+    window.setTimeout(triggerSubmerge, DIVE_MOMENT_SECONDS * 1000 * 0.28)
+  }, [triggerSubmerge])
+  const startSurfaceMoment = useCallback(() => {
+    setSurfacePulse((p) => p + 1)
+    window.setTimeout(triggerSurfacing, SURFACE_MOMENT_SECONDS * 1000 * 0.38)
+  }, [triggerSurfacing])
+
   // audio は毎レンダー新しいオブジェクトになるため、フェーズが変わった瞬間だけ鳴らす
   const announcedPhaseRef = useRef(sessionPhase)
   useEffect(() => {
     if (announcedPhaseRef.current === sessionPhase) return
     announcedPhaseRef.current = sessionPhase
     if (sessionPhase === 'interval') {
-      audio.triggerSurfacing()
+      startSurfaceMoment()
       triggerResonance(0.8)
       if (fathomMode === 'scheduled') setLastDiveCount(maxDiversRef.current)
     } else if (sessionPhase === 'diving' && fathomMode === 'scheduled') {
       // 次の定時潜航が始まった合図（全員同時に鳴る）
       maxDiversRef.current = 1
-      audio.triggerSubmerge()
+      startDiveMoment()
       triggerResonance(0.5)
     } else if (sessionPhase === 'completed' && fathomMode !== 'sleep') {
-      audio.triggerSurfacing()
+      startSurfaceMoment()
       triggerResonance(0.4)
     }
-  }, [sessionPhase, audio, triggerResonance, fathomMode])
+  }, [sessionPhase, triggerResonance, fathomMode, startDiveMoment, startSurfaceMoment])
 
   const handleDiveAgain = useCallback(() => {
     driftElapsedRef.current = 0
@@ -1057,9 +1003,9 @@ export function FathomApp() {
     setSessionPhase('diving')
     setElapsedMs(0)
     setProgress(0.18)
-    audio.triggerSubmerge()
+    startDiveMoment()
     triggerResonance(0.3)
-  }, [audio, triggerResonance])
+  }, [startDiveMoment, triggerResonance])
 
   const handleRemoteResonance = useCallback((payload: ResonancePulsePayload) => {
     const peerSeed = (payload as any).senderId || (payload as any).letterId || 'anonymous-tide-seed'
@@ -1124,9 +1070,6 @@ export function FathomApp() {
   const [lastDive, setLastDive] = useState<DiveCardInfo | null>(null)
   useEffect(() => {
     if (isDivingNow) {
-      sunkCountRef.current = 0
-      setSunkCount(0)
-      setDiveThoughts([])
       const port = fathomMode === 'scheduled' ? schedule.port : PORTS.find((p) => p.query === city)
       diveStartRef.current = {
         at: Date.now(),
@@ -1147,67 +1090,23 @@ export function FathomApp() {
       portName: start.portName,
       weather: data && data.temp != null ? { windSpeed: data.windSpeed, temp: data.temp, word: seaNow?.word ?? null } : null,
       companions: fathomMode === 'scheduled' ? maxDiversRef.current : 1,
-      sunk: sunkCountRef.current,
     })
     // 潜航の開始・終了の瞬間だけ反応させる
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDivingNow])
 
-  // 潜航中に湧いたもやもやを「沈める」。タップ（または Space）だけでも、一行書いて Enter でもよい
-  const [sinkPulse, setSinkPulse] = useState(0)
-  const [sunkCount, setSunkCount] = useState(0)
-  const sunkCountRef = useRef(0)
-  const [diveThoughts, setDiveThoughts] = useState<SunkThought[]>([])
-  const canSink = isDivingNow && fathomMode !== 'sleep'
   const canBreathe = hasDescended && settled && (sessionPhase === 'interval' || fathomMode === 'meditate' || fathomMode === 'sleep')
 
-  const sinkThought = useCallback((text: string | null) => {
-    setSinkPulse((p) => p + 1)
-    sunkCountRef.current += 1
-    setSunkCount(sunkCountRef.current)
-    audio.triggerSink()
-    if (text) {
-      const thought = saveThought(text)
-      setDiveThoughts((prev) => [...prev, thought])
-    }
-  }, [audio])
-
-  const handleReleaseThoughts = useCallback(() => {
-    releaseThoughts(diveThoughts.map((t) => t.at))
-    setDiveThoughts([])
-  }, [diveThoughts])
-
-  // 灯りの操作：短く触れたら「沈める」、休憩中に長押ししたら深呼吸
-  const pressStartRef = useRef<number | null>(null)
+  // 灯りの操作：休憩中などに長押ししたら深呼吸
   const handleCrystalDown = useCallback(() => {
-    pressStartRef.current = performance.now()
     if (canBreathe) startCharge()
   }, [canBreathe, startCharge])
   const handleCrystalUp = useCallback(() => {
-    const startedAt = pressStartRef.current
-    pressStartRef.current = null
-    if (startedAt == null) return
     if (canBreathe) stopCharge()
-    if (performance.now() - startedAt < 300 && canSink) sinkThought(null)
-  }, [canBreathe, canSink, sinkThought, stopCharge])
+  }, [canBreathe, stopCharge])
   const handleCrystalCancel = useCallback(() => {
-    pressStartRef.current = null
     if (isCharging) stopCharge()
   }, [isCharging, stopCharge])
-
-  // 入力欄の外で Space を押したら、書かずにそのまま沈める
-  useEffect(() => {
-    if (!canSink) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat || e.isComposing) return
-      const target = e.target as HTMLElement | null
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON' || target.isContentEditable)) return
-      e.preventDefault()
-      sinkThought(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canSink, sinkThought])
 
   // タブが裏にあるとき用の通知。定時潜航に参加している人にだけ、時刻の節目で出す
   const notifications = useDiveNotifications()
@@ -1277,10 +1176,11 @@ export function FathomApp() {
     if (getScheduleState().phase === 'diving') {
       setHasDescended(true)
       beginDescent()
+      startDiveMoment()
     } else {
       setScheduledWaiting(true)
     }
-  }, [beginDescent, hasDescended, leaveLanding, scheduledWaiting])
+  }, [beginDescent, hasDescended, leaveLanding, scheduledWaiting, startDiveMoment])
 
   // 水面で待っている人は、潜航の時刻になったら全員一斉に沈み始める
   useEffect(() => {
@@ -1288,9 +1188,9 @@ export function FathomApp() {
     setScheduledWaiting(false)
     setHasDescended(true)
     beginDescent()
-    audio.triggerSubmerge()
+    startDiveMoment()
     triggerResonance(0.5)
-  }, [audio, beginDescent, schedule.phase, scheduledWaiting, triggerResonance])
+  }, [beginDescent, schedule.phase, scheduledWaiting, startDiveMoment, triggerResonance])
 
   const handleDescend = useCallback((selectedMode: FathomMode) => {
     if (hasDescended) return
@@ -1298,10 +1198,11 @@ export function FathomApp() {
     setHasDescended(true)
     setBeaconLeaving(true)
     beginDescent()
+    startDiveMoment()
     void audio.resume()
     triggerResonance(0.22)
     window.setTimeout(() => setBeaconMounted(false), 650)
-  }, [audio, beginDescent, hasDescended, triggerResonance])
+  }, [audio, beginDescent, hasDescended, startDiveMoment, triggerResonance])
 
   const uiOpacity = useMemo(() => {
     if (fathomMode !== 'sleep' || !settled) return 1.0
@@ -1355,13 +1256,14 @@ export function FathomApp() {
           isTuning={isTuning}
           companionCount={joinedScheduled ? (sessionPhase === 'interval' || scheduledWaiting ? waitersNow : diversNow) - 1 : 0}
           surfaceOutro={surfaceOutro}
-          sinkPulse={sinkPulse}
           snowAmount={snowAmount}
           fog={fog}
           sunAltitude={sunAltitude}
           seaReady={Boolean(seaNow) && !loading}
-          windowDim={(beaconMounted && landingView === 'solo') || (!beaconMounted && (!settled || sessionPhase !== 'diving'))}
+          windowDim={(beaconMounted && landingView === 'solo') || scheduledWaiting || (phase === 'descending' && descent > 0.62) || (settled && sessionPhase !== 'diving')}
           windowSlotRef={windowSlotRef}
+          divePulse={divePulse}
+          surfacePulse={surfacePulse}
         />
       </div>
 
@@ -1419,7 +1321,7 @@ export function FathomApp() {
       <div className="hud-overlay" style={{ position: 'absolute', inset: 0, zIndex: 50, opacity: uiOpacity, transition: 'opacity 2s linear', pointerEvents: 'none' }}>
         
         {hasDescended && !settled ? (
-          <div className="surface-panel" style={{ opacity: phase === 'descending' ? 0.8 : 0, transition: 'opacity 3s ease' }}>
+          <div className="surface-panel" style={{ opacity: phase === 'descending' && descent > 0.62 ? 0.85 : 0, transition: 'opacity 1.6s ease' }}>
             {/* 潜り始めに、いま聞こえている海面の音が何なのかを伝える */}
             <p className="font-mincho surface-panel-text" style={{ color: 'rgba(255,255,255,0.85)' }}>
               {seaNow ? (
@@ -1466,7 +1368,6 @@ export function FathomApp() {
             </div>
             {/* 文字の部分は灯りへの長押し（深呼吸）を邪魔しないよう素通しにし、ボタンだけ押せるようにする */}
             <div style={{ pointerEvents: 'auto', display: 'inline-block' }}>
-              <SunkSummary count={lastDive?.sunk ?? 0} thoughts={diveThoughts} onRelease={handleReleaseThoughts} />
               {lastDive ? <DiveShareActions info={lastDive} /> : null}
               <div style={{ marginTop: 12 }}>{notifyToggle}</div>
             </div>
@@ -1500,7 +1401,6 @@ export function FathomApp() {
               <button className="hud-btn" onClick={handleDiveAgain} style={{ fontSize: 12, padding: '8px 24px', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 24 }}>
                 <span className="font-mincho">もう一度潜る</span>
               </button>
-              <SunkSummary count={lastDive?.sunk ?? 0} thoughts={diveThoughts} onRelease={handleReleaseThoughts} />
               {lastDive ? <DiveShareActions info={lastDive} /> : null}
             </div>
           </div>
@@ -1545,11 +1445,6 @@ export function FathomApp() {
               </div>
             ) : null}
 
-            {canSink ? (
-              <div className={`hud-bottom-center ${visibilityClass(settled, 4)}`}>
-                <SinkInput onSink={sinkThought} />
-              </div>
-            ) : null}
 
             <div className={`hud-bottom-right ${visibilityClass(settled, 4)}`}>
               {/* 休憩中は画面の中央に同じ案内が出る */}
