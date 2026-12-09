@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { pauseBackgroundPlayback, restoreBackgroundPlayback, startBackgroundPlayback } from '@/lib/audio/backgroundPlayback'
 import { weatherToSound } from '@/lib/weather/seaCondition'
 import { createSpacePanner, glide, placeAt, surfaceHeight } from '@/lib/audio/space'
+import { chordAt, midiToHz, seaKey } from '@/lib/audio/harmony'
 
 export const DEFAULT_MASTER_VOLUME = 0.8
 
@@ -143,6 +144,12 @@ export function useDeepSeaAudio(opts: {
   spatial?: boolean
   /** 鯨や泡など、海の生き物の音を鳴らすか（初期値は鳴らす）。試聴で「海らしさ」を外して聞き比べるときに false にする */
   creatures?: boolean
+  /** いま潜っている海の名前。海ごとの和音（主音と旋法）を決める */
+  seaName?: string
+  /** 和音の流れの起点（定時潜航なら潜航の開始時刻）。同じ海・同じ起点なら誰でも同じ和音になる */
+  harmonyEpoch?: number
+  /** その海の太陽の高度（度）。夜は和音を暗く、低めにする */
+  sunAltitude?: number
 }) {
   const focusMix = Boolean(opts.focusMix)
   const diveFraction = opts.diveFraction ?? null
@@ -164,6 +171,8 @@ export function useDeepSeaAudio(opts: {
     temp: opts.temp ?? 15,
   }), [opts.windSpeed, opts.rainAmount, opts.snowAmount, opts.clouds, opts.temp])
   const knobsRef = useRef<SoundKnobs>(knobs)
+  const sunAltitudeRef = useRef(opts.sunAltitude ?? 20)
+  sunAltitudeRef.current = opts.sunAltitude ?? 20
   knobsRef.current = knobs
 
   const ctxRef = useRef<AudioContext | null>(null)
@@ -195,7 +204,6 @@ export function useDeepSeaAudio(opts: {
 
   const subDroneGainRef = useRef<GainNode | null>(null)
   const breathGainRef = useRef<GainNode | null>(null)
-  const toneGainRef = useRef<GainNode | null>(null)
   const surfaceCueArmedRef = useRef(true)
 
   // 海面の天気レイヤー（深く潜るほど遠く、こもっていく）
@@ -205,8 +213,11 @@ export function useDeepSeaAudio(opts: {
   const windGainRef = useRef<GainNode | null>(null)
   const windFilterRef = useRef<BiquadFilterNode | null>(null)
   const rainHissGainRef = useRef<GainNode | null>(null)
-  const toneOscsRef = useRef<OscillatorNode[]>([])
-  const toneShimmerGainRef = useRef<GainNode | null>(null)
+  // 海の和音。4 声それぞれに発振器を 2 組持ち、和音が変わるときは片方で新しい和音を立ち上げる
+  type HarmonyVoice = { layers: { gain: GainNode, oscs: OscillatorNode[] }[], active: number, weight: number, sway: GainNode }
+  const harmonyRef = useRef<{ voices: HarmonyVoice[], bus: GainNode, filter: BiquadFilterNode } | null>(null)
+  // いまの海の主音（Hz）。鉢の音や浮上の合図を、和音と濁らない高さで鳴らすのに使う
+  const tonicHzRef = useRef(110)
   const dropBufferRef = useRef<AudioBuffer | null>(null)
 
   const initAudio = useCallback(() => {
@@ -419,36 +430,55 @@ export function useDeepSeaAudio(opts: {
       : []
     surfacePannersRef.current = surfacePanners
 
-    // 気温：ごく小さな和音。寒いほど高く澄み、暖かいほど低く柔らかい
-    const toneGain = ctx.createGain()
-    toneGain.gain.value = 0.03
-    toneGainRef.current = toneGain
-    const toneLFO = ctx.createOscillator()
-    toneLFO.frequency.value = 0.05
-    const toneLFODepth = ctx.createGain()
-    toneLFODepth.gain.value = 0.012
-    toneLFO.connect(toneLFODepth)
-    toneLFODepth.connect(toneGain.gain)
-    toneLFO.start()
-    const toneOscs = [1, 1.5].map((ratio) => {
-      const osc = ctx.createOscillator()
-      osc.type = 'sine'
-      osc.frequency.value = 130 * ratio
-      osc.connect(toneGain)
-      osc.start()
-      return osc
+    // 海の和音：4 声を、離れたところに置く（立体音では前後左右と少し上下）
+    const harmonyFilter = ctx.createBiquadFilter()
+    harmonyFilter.type = 'lowpass'
+    harmonyFilter.frequency.value = 1400
+    harmonyFilter.Q.value = 0.3
+    const harmonyBus = ctx.createGain()
+    harmonyBus.gain.value = 0
+    harmonyFilter.connect(harmonyBus)
+    harmonyBus.connect(master)
+    const harmonySend = ctx.createGain()
+    harmonySend.gain.value = 0.55
+    harmonyBus.connect(harmonySend).connect(reverb)
+    const voicePlaces = [{ x: -7, y: -1, z: -6 }, { x: 6, y: 1.5, z: -7 }, { x: -5, y: 3, z: 6 }, { x: 6, y: 2.5, z: 5 }]
+    const voiceWeights = [1, 0.6, 0.5, 0.4]
+    const voices = voicePlaces.map((place, i): HarmonyVoice => {
+      const out: AudioNode = spatial
+        ? createSpacePanner(ctx, place)
+        : (() => { const p = ctx.createStereoPanner(); p.pan.value = [-0.55, 0.55, -0.3, 0.3][i]; return p })()
+      out.connect(harmonyFilter)
+      // 声ごとに違う速さで、ゆっくり息をするように揺れる
+      const breath = ctx.createGain()
+      breath.gain.value = 1
+      breath.connect(out)
+      const lfo = ctx.createOscillator()
+      lfo.frequency.value = 0.031 + i * 0.013
+      const sway = ctx.createGain()
+      sway.gain.value = 0.2
+      lfo.connect(sway).connect(breath.gain)
+      lfo.start()
+      const layers = [0, 1].map(() => {
+        const gain = ctx.createGain()
+        gain.gain.value = 0
+        gain.connect(breath)
+        // 少しだけずらした 2 つの正弦波でゆっくりうならせ、三角波をごく薄く足して芯を出す
+        const oscs = ([['sine', -3, 1], ['sine', 4, 0.7], ['triangle', 0, 0.16]] as const).map(([type, detune, level]) => {
+          const osc = ctx.createOscillator()
+          osc.type = type
+          osc.detune.value = detune
+          const g = ctx.createGain()
+          g.gain.value = level
+          osc.connect(g).connect(gain)
+          osc.start()
+          return osc
+        })
+        return { gain, oscs }
+      })
+      return { layers, active: 0, weight: voiceWeights[i], sway }
     })
-    const shimmer = ctx.createOscillator()
-    shimmer.type = 'sine'
-    shimmer.frequency.value = 130 * 4
-    const shimmerGain = ctx.createGain()
-    shimmerGain.gain.value = 0.0
-    shimmer.connect(shimmerGain)
-    shimmerGain.connect(toneGain)
-    shimmer.start()
-    toneGain.connect(weatherBus)
-    toneOscsRef.current = [...toneOscs, shimmer]
-    toneShimmerGainRef.current = shimmerGain
+    harmonyRef.current = { voices, bus: harmonyBus, filter: harmonyFilter }
 
     dropBufferRef.current = createDropBuffer(ctx)
 
@@ -586,25 +616,65 @@ export function useDeepSeaAudio(opts: {
     // 集中ミックス：導入（最初の 2 分）は海面の天気をはっきり、潜航中は少し引いて静けさを優先する
     const depthGain = (1 - depth * 0.55) * (focusMix ? 0.85 + arcIntro * 0.4 : 1) + arcOutro * 0.25
     weatherDepthGainRef.current.gain.setTargetAtTime(depthGain, now, 1.5)
-    toneGainRef.current?.gain.setTargetAtTime(focusMix ? 0.018 : 0.03, now, 3.0)
 
     windFilterRef.current?.frequency.setTargetAtTime(260 + wind * 760, now, 2.0)
     rainHissGainRef.current?.gain.setTargetAtTime(Math.pow(rain, 1.5) * 0.12, now, 2.0)
 
-    // 寒いほど高い音域へ（暖かい 98Hz ≒ G2 ／ 寒い 196Hz ≒ G3）。寒さで高い倍音もうっすら足す
-    const root = 98 * Math.pow(2, cold)
-    const [rootOsc, fifthOsc, shimmerOsc] = toneOscsRef.current
-    rootOsc?.frequency.setTargetAtTime(root, now, 3.0)
-    fifthOsc?.frequency.setTargetAtTime(root * 1.5, now, 3.0)
-    shimmerOsc?.frequency.setTargetAtTime(root * 4, now, 3.0)
-    toneShimmerGainRef.current?.gain.setTargetAtTime(cold * 0.35, now, 3.0)
+    // 海の和音の明るさ：寒い海・晴れ・昼ほど澄み、曇り・夜・深いところほど柔らかくこもる。風が強いほど大きく揺れる
+    const harmony = harmonyRef.current
+    if (harmony) {
+      const day = clamp01((sunAltitudeRef.current + 4) / 16)
+      const brightness = 650 + cold * 700 + (1 - overcast) * 500 + day * 450
+      harmony.filter.frequency.setTargetAtTime(brightness * (1 - depth * 0.35), now, 4.0)
+      harmony.bus.gain.setTargetAtTime((focusMix ? 0.016 : 0.024) * (0.85 + day * 0.15), now, 3.0)
+      for (const v of harmony.voices) v.sway.gain.setTargetAtTime(0.12 + wind * 0.22, now, 3.0)
+    }
 
     // 立体音：潜るほど水面が上へ遠ざかる（浮上の 1 分前からは、少しずつ近づいてくる）
     const surfaceY = surfaceHeight(depth * (1 - arcOutro * 0.7))
     for (const { panner, x, z } of surfacePannersRef.current) {
       placeAt(panner, { x, y: surfaceY, z }, now, arcOutro > 0 ? 4.0 : 2.0)
     }
-  }, [running, knobs, opts.progress, focusMix, arcIntro, arcOutro, graphId])
+  }, [running, knobs, opts.progress, opts.sunAltitude, focusMix, arcIntro, arcOutro, graphId])
+
+  // --- 海の和音の流れ：90〜150 秒ごとに次の和音へ。前の和音は消え、新しい和音が立ち上がる（音程は滑らせない） ---
+  const seaName = opts.seaName || 'sea'
+  const harmonyEpoch = opts.harmonyEpoch
+  useEffect(() => {
+    const harmony = harmonyRef.current
+    if (!running || !harmony) return
+    const key = seaKey(seaName)
+    tonicHzRef.current = midiToHz(key.tonicMidi)
+    const epoch = harmonyEpoch ?? Date.now()
+    const seed = `${seaName}:${epoch}`
+    let shown = -1
+    const apply = (fadeSec: number) => {
+      const ctx = ctxRef.current
+      if (!ctx) return
+      const { chord, index } = chordAt(key, seed, (Date.now() - epoch) / 1000)
+      if (index === shown) return
+      shown = index
+      const now = ctx.currentTime
+      chord.midis.forEach((midi, i) => {
+        const v = harmony.voices[i]
+        const next = 1 - v.active
+        const hz = midiToHz(midi)
+        for (const osc of v.layers[next].oscs) osc.frequency.setValueAtTime(hz, now)
+        const incoming = v.layers[next].gain.gain
+        incoming.cancelScheduledValues(now)
+        incoming.setValueAtTime(incoming.value, now)
+        incoming.setTargetAtTime(v.weight, now, fadeSec / 3)
+        const outgoing = v.layers[v.active].gain.gain
+        outgoing.cancelScheduledValues(now)
+        outgoing.setValueAtTime(outgoing.value, now)
+        outgoing.setTargetAtTime(0, now, fadeSec / 3)
+        v.active = next
+      })
+    }
+    apply(3)
+    const id = window.setInterval(() => apply(10), 2000)
+    return () => window.clearInterval(id)
+  }, [running, graphId, seaName, harmonyEpoch])
 
   // --- 浮上の合図：潜航の最後の 1 分、和音がゆっくり 1 オクターブ上へ昇っていく ---
   useEffect(() => {
@@ -621,7 +691,7 @@ export function useDeepSeaAudio(opts: {
     const now = ctx.currentTime
     // 潜航の残り時間いっぱいを使って昇る（途中参加で残りが短くても最低 10 秒）
     const duration = Math.max(10, (1 - diveFraction) * 25 * 60)
-    const root = toneOscsRef.current[0]?.frequency.value ?? 130
+    const root = tonicHzRef.current
     const out = ctx.createGain()
     out.gain.setValueAtTime(0, now)
     out.gain.linearRampToValueAtTime(0.03, now + Math.min(20, duration * 0.4))
@@ -888,8 +958,8 @@ export function useDeepSeaAudio(opts: {
     const reverb = reverbRef.current
     if (!ctx || !master || !reverb) return
     const now = ctx.currentTime
-    // 気温で決まる和音の根音に合わせる（ずっと鳴っている和音と濁らないように）
-    const root = toneOscsRef.current[0]?.frequency.value ?? 130
+    // 海の和音の主音に合わせる（ずっと鳴っている和音と濁らないように）
+    const root = tonicHzRef.current
 
     waterSwash(ctx, master, now, { from: 300, to: 3200, peak: 0.09, rise: 0.35, length: 1.8 })
 
@@ -938,7 +1008,7 @@ export function useDeepSeaAudio(opts: {
     const reverb = reverbRef.current
     if (!ctx || !master || !reverb) return
     const now = ctx.currentTime
-    const root = toneOscsRef.current[0]?.frequency.value ?? 130
+    const root = tonicHzRef.current
 
     waterSwash(ctx, master, now, { from: 2200, to: 220, peak: 0.08, rise: 0.06, length: 1.4 })
 

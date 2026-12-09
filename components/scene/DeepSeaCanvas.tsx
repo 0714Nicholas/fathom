@@ -49,6 +49,12 @@ export interface DeepSeaCanvasProps {
   divePulse?: number
   /** 浮上するたびに増える数 */
   surfacePulse?: number
+  /** 風が吹いてくる向き（度、北が 0） */
+  windDeg?: number
+  /** 月の高度（度）・光っている割合・光っている側（1：右、-1：左） */
+  moonAltitude?: number
+  moonIllumination?: number
+  moonSide?: number
 }
 
 export function DeepSeaCanvas(props: DeepSeaCanvasProps) {
