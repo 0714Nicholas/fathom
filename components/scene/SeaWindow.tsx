@@ -38,6 +38,11 @@ const fragmentShader = `
   uniform float uWater;   // 水面の高さ。0 で水平線、1 で視界の上まで沈んだところ
   uniform float uAbyss;   // 水の中が深みへ暗くなっていく割合
   uniform float uCover;   // 窓が画面いっぱいに近づいている割合
+  uniform vec2 uWindDir;  // 風が吹いていく向き（x：右、y：奥）
+  uniform float uWarm;    // 暖かい海ほど 1（海の色が碧くなる）
+  uniform float uMoonAlt; // 月の高度（度）
+  uniform float uMoonIllum; // 月の光っている割合 0..1
+  uniform float uMoonSide;  // 光っている側（1：右、-1：左）
   varying vec3 vNormal;
 
   float hash(vec2 p) {
@@ -60,9 +65,11 @@ const fragmentShader = `
   // 波の高さ。風が強いほど峰がとがる
   float waves(vec2 p) {
     float t = uTime * (0.22 + uWind * 0.35);
-    float swell = sin(p.y * 0.9 + t * 1.3 + noise(p * 0.35) * 3.0) * 0.5 + 0.5;
-    float chop = 1.0 - abs(noise(p * vec2(1.1, 2.0) + vec2(t * 0.7, t)) * 2.0 - 1.0);
-    float fine = 1.0 - abs(noise(p * vec2(2.7, 4.6) - vec2(t, t * 0.6)) * 2.0 - 1.0);
+    // うねりの峰は風に直角に並び、風下へ進む
+    vec2 dir = length(uWindDir) > 0.01 ? normalize(uWindDir) : vec2(0.0, 1.0);
+    float swell = sin(dot(p, dir) * 0.9 - t * 1.3 + noise(p * 0.35) * 3.0) * 0.5 + 0.5;
+    float chop = 1.0 - abs(noise(p * vec2(1.1, 2.0) - dir * t * 1.2) * 2.0 - 1.0);
+    float fine = 1.0 - abs(noise(p * vec2(2.7, 4.6) - dir * t * 1.6) * 2.0 - 1.0);
     return swell * 0.45 + pow(chop, 1.0 + uWind) * 0.38 + fine * 0.17;
   }
 
@@ -95,9 +102,13 @@ const fragmentShader = `
     if (y > 0.0) {
       col = skyGradient(y);
       // 雲：地平線へ向かって細かく詰まる
-      vec2 cp = vec2(p.x, 1.0) / (y + 0.16) * 0.62 + vec2(uTime * (0.004 + uWind * 0.020), 0.0);
+      // 雲は風下へ流れる（奥へ吹く風なら、地平線へ向かって）
+      vec2 cp = vec2(p.x, 1.0) / (y + 0.16) * 0.62 + uWindDir * uTime * (0.004 + uWind * 0.020);
       float cover = smoothstep(0.78 - uClouds * 0.62, 1.02 - uClouds * 0.50, fbm(cp * 1.5) + 0.12);
       vec3 cloudCol = mix(skyGradient(0.05) * 1.10 + 0.015, skyGradient(0.6) * 0.95, fbm(cp * 2.3 + 7.0));
+      // 夕暮れの雲は、下側が夕日の色に染まる
+      float dusk = smoothstep(-14.0, -3.0, uSun) * (1.0 - smoothstep(2.0, 14.0, uSun));
+      cloudCol = mix(cloudCol, cloudCol * vec3(1.25, 0.95, 0.85) + vec3(0.06, 0.02, 0.0), dusk * 0.6 * (1.0 - uClouds * 0.5));
       // 星：暗くて雲のないところだけ
       vec2 sg = p * 26.0;
       vec2 sc = fract(sg) - 0.5;
@@ -108,6 +119,20 @@ const fragmentShader = `
       vec2 sunP = vec2(0.22, clamp(uSun / 46.0, -0.04, 0.62));
       float sd = length(vec2(p.x, y) - sunP);
       col += vec3(1.0, 0.80, 0.58) * exp(-sd * 6.0) * smoothstep(-9.0, 4.0, uSun) * 0.42;
+      // 月：本物の高さと満ち欠け。雲があれば隠れる
+      float moonUp = smoothstep(-2.0, 3.0, uMoonAlt);
+      if (moonUp > 0.0) {
+        vec2 mc = vec2(-0.24, clamp(uMoonAlt / 46.0, -0.04, 0.62));
+        vec2 dv = vec2(p.x, y) - mc;
+        float rr = 0.034;
+        float dm = length(dv);
+        float disc = smoothstep(rr, rr * 0.88, dm);
+        float yn = clamp(dv.y / rr, -1.0, 1.0);
+        float lit = smoothstep(-0.10, 0.10, dv.x / rr * uMoonSide - (1.0 - 2.0 * uMoonIllum) * sqrt(1.0 - yn * yn));
+        float dark = 1.0 - smoothstep(-2.0, 12.0, uSun) * 0.75;
+        col = mix(col, vec3(0.93, 0.93, 0.87) * (0.10 + 0.90 * lit), disc * moonUp * dark);
+        col += vec3(0.62, 0.72, 0.82) * exp(-dm * 13.0) * 0.14 * uMoonIllum * moonUp * dark;
+      }
       col = mix(col, cloudCol, cover * 0.88);
     } else {
       float h = -y;
@@ -120,12 +145,16 @@ const fragmentShader = `
       float facing = clamp(0.5 - g.y * amp * 1.5, 0.0, 1.0);
       float fres = mix(0.22, 0.92, pow(clamp(1.0 - h * 1.05, 0.0, 1.0), 2.2));
       vec3 refl = skyGradient(0.10 + facing * 0.55);
-      vec3 body = mix(vec3(0.022, 0.078, 0.125), vec3(0.030, 0.185, 0.245), day);
+      // 海の色：暖かい海ほど碧く、冷たい海ほど鈍い青灰色
+      vec3 body = mix(mix(vec3(0.022, 0.072, 0.118), vec3(0.018, 0.098, 0.112), uWarm), mix(vec3(0.030, 0.150, 0.215), vec3(0.020, 0.245, 0.255), uWarm), day);
       col = mix(body, refl, clamp(fres * (0.45 + facing * 0.65), 0.0, 1.0));
       col += body * smoothstep(0.55, 0.95, h0) * 0.8 * amp;
       // 海面に伸びる太陽の光
       float glint = exp(-pow((p.x - 0.22) * (3.2 - h), 2.0) * 2.6) * smoothstep(0.50, 0.98, h0);
       col += vec3(1.0, 0.82, 0.62) * glint * smoothstep(-7.0, 3.0, uSun) * (1.0 - uClouds * 0.85) * 0.42;
+      // 夜は、月の光が海面に道を作る
+      float mglint = exp(-pow((p.x + 0.24) * (3.2 - h), 2.0) * 2.6) * smoothstep(0.50, 0.98, h0);
+      col += vec3(0.78, 0.84, 0.92) * mglint * smoothstep(-2.0, 3.0, uMoonAlt) * uMoonIllum * (1.0 - uClouds * 0.85) * (1.0 - day) * 0.32;
       // 白波：約 5 m/s から立ち始める
       float cap = smoothstep(0.92 - uWind * 0.30, 1.02 - uWind * 0.16, h0 + noise(w * 3.2) * 0.14);
       col = mix(col, haze * 0.75 + 0.14 + day * 0.12, cap * smoothstep(0.24, 0.62, uWind) * 0.72);
@@ -140,7 +169,7 @@ const fragmentShader = `
     if (uRain > 0.01) {
       for (int i = 0; i < 2; i++) {
         float k = float(i);
-        vec2 q = vec2(p.x + p.y * (0.06 + uWind * 0.35), p.y) * vec2(26.0 + k * 15.0, 2.2 + k);
+        vec2 q = vec2(p.x - p.y * uWindDir.x * (0.06 + uWind * 0.40), p.y) * vec2(26.0 + k * 15.0, 2.2 + k);
         q.y += uTime * (3.4 + k) + hash(vec2(floor(q.x), k)) * 9.0;
         float drop = step(1.0 - uRain * 0.55, hash(floor(q) + k * 17.0));
         vec2 f = fract(q);
@@ -152,7 +181,7 @@ const fragmentShader = `
       for (int i = 0; i < 3; i++) {
         float k = float(i);
         vec2 q = p * (7.0 + k * 5.0);
-        q += vec2(-uTime * (0.15 + uWind * 2.0) + sin(uTime * 0.5 + q.y) * 0.25, uTime * (0.55 + k * 0.15));
+        q += vec2(-uTime * (0.15 + uWind * 2.0) * uWindDir.x + sin(uTime * 0.5 + q.y) * 0.25, uTime * (0.55 + k * 0.15));
         vec2 id = floor(q);
         vec2 f = fract(q) - 0.5 - (vec2(hash(id), hash(id + 5.0)) - 0.5) * 0.55;
         col += smoothstep(0.17, 0.02, length(f)) * step(1.0 - 0.2 - uSnow * 0.55, hash(id + k * 11.0)) * (0.34 - k * 0.07);
@@ -237,6 +266,7 @@ export function SeaWindow({
   progress = 0, windSpeed = 0, clouds = 0, rainAmount = 0, snowAmount = 0, fog = 0, sunAltitude = 0, seaReady = false,
   windowDim = false, windowSlotRef, resonancePulse = 0, isCharging = false,
   onChargeStart, onChargeStop, onChargeCancel, isTuning = false, divePulse = 0, surfacePulse = 0,
+  windDeg = 0, temp = 15, moonAltitude = -90, moonIllumination = 0, moonSide = 1,
 }: DeepSeaCanvasProps) {
   const groupRef = useRef<THREE.Group>(null)
   const materialRef = useRef<THREE.ShaderMaterial>(null)
@@ -250,10 +280,13 @@ export function SeaWindow({
   const { viewport, size } = useThree()
 
   const shaderArgs = useMemo(() => ({
-    uniforms: Object.fromEntries(
-      ['uTime', 'uWind', 'uRain', 'uSnow', 'uClouds', 'uFog', 'uSun', 'uReady', 'uDepth', 'uDim', 'uCharge', 'uFlash', 'uUnder', 'uWater', 'uAbyss', 'uCover']
-        .map((name) => [name, { value: 0 }]),
-    ) as Record<string, { value: number }>,
+    uniforms: {
+      ...Object.fromEntries(
+        ['uTime', 'uWind', 'uRain', 'uSnow', 'uClouds', 'uFog', 'uSun', 'uReady', 'uDepth', 'uDim', 'uCharge', 'uFlash', 'uUnder', 'uWater', 'uAbyss', 'uCover', 'uWarm', 'uMoonAlt', 'uMoonIllum', 'uMoonSide']
+          .map((name) => [name, { value: 0 }]),
+      ) as Record<string, { value: number }>,
+      uWindDir: { value: new THREE.Vector2(0, 1) },
+    },
     vertexShader,
     fragmentShader,
     transparent: true,
@@ -284,6 +317,14 @@ export function SeaWindow({
     ease('uClouds', clouds / 100, speed)
     ease('uFog', fog, speed)
     ease('uSun', sunAltitude, speed)
+    ease('uWarm', THREE.MathUtils.smoothstep(temp, 8, 26), speed)
+    ease('uMoonAlt', moonAltitude, speed)
+    ease('uMoonIllum', moonIllumination, speed)
+    u.uMoonSide.value = moonSide
+    // 風は「吹いてくる向き」なので、吹いていく向きは反対。見ている向きは北、右が東
+    const to = (windDeg + 180) * Math.PI / 180
+    const dir = (u.uWindDir as unknown as { value: THREE.Vector2 }).value
+    dir.lerp(new THREE.Vector2(Math.sin(to), Math.cos(to)), Math.min(1, delta * (speed > 100 ? 1000 : 0.8)))
     ease('uReady', seaReady && !isTuning ? 1 : 0, 1.3)
     ease('uDepth', progress, 1)
     ease('uDim', windowDim ? 1 : 0, 1.6)

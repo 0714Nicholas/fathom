@@ -11,6 +11,7 @@ import {
 import { useWeather } from '@/hooks/useWeather'
 import { seaCondition, shortPlaceName } from '@/lib/weather/seaCondition'
 import { localClock, skyWord, sunPosition } from '@/lib/weather/sun'
+import { moonState } from '@/lib/weather/moon'
 import { makeCrystalIdentity } from '@/lib/identity/crystalSeed'
 import { useFathomDescent } from '@/hooks/useFathomDescent'
 import { useFathomMemory } from '@/hooks/useFathomMemory'
@@ -808,9 +809,18 @@ export function FathomApp() {
     // 海が切り替わって新しい天気を受け取るまでは、前の海の天気を新しい海の名前で見せない
     if (loading || !data || data.temp == null || !seaNow) return null
     const { lat, lon } = data.coord
-    return { word: seaNow.word, sky: skyWord(minuteNow, lat, lon), clock: localClock(minuteNow, data.timezone ?? 0), windSpeed, temp: data.temp }
+    const moon = moonState(minuteNow, lat, lon)
+    const plainSky = skyWord(minuteNow, lat, lon)
+    // 夜に、半分以上光る月が出ていれば「月夜」
+    const sky = plainSky === '夜' && moon.altitude > 5 && moon.illumination > 0.45 ? '月夜' : plainSky
+    return { word: seaNow.word, sky, clock: localClock(minuteNow, data.timezone ?? 0), windSpeed, temp: data.temp }
   }, [data, loading, minuteNow, seaNow, windSpeed])
+  // ひとりで潜った時刻（海の和音の流れの起点）
+  const [soloStartedAt, setSoloStartedAt] = useState(() => Date.now())
   const sunAltitude = data ? sunPosition(minuteNow, data.coord.lat, data.coord.lon).altitude : 0
+  const moon = data ? moonState(minuteNow, data.coord.lat, data.coord.lon) : null
+  // 北半球では満ちていく月の右側が光る（南半球では逆）
+  const moonSide = moon ? (moon.waxing ? 1 : -1) * ((data?.coord.lat ?? 0) >= 0 ? 1 : -1) : 1
   // 視程 10km で霧なし、500m 以下でいちばん濃い
   const fog = data?.visibility != null ? Math.max(0, Math.min(1, (10_000 - data.visibility) / 9_500)) : 0
 
@@ -847,6 +857,9 @@ export function FathomApp() {
     turbidity,
     focusMix: fathomMode === 'scheduled',
     diveFraction: scheduledDiveFraction,
+    seaName: fathomMode === 'scheduled' ? schedule.port.name : (PORTS.find((p) => p.query === city)?.name ?? city),
+    harmonyEpoch: fathomMode === 'scheduled' ? schedule.diveStartsAt : soloStartedAt,
+    sunAltitude: data ? sunAltitude : undefined,
   })
   
   const { diveTimeMs } = useFathomMemory(audio.running && settled, selfId)
@@ -998,6 +1011,7 @@ export function FathomApp() {
   }, [sessionPhase, triggerResonance, fathomMode, startDiveMoment, startSurfaceMoment])
 
   const handleDiveAgain = useCallback(() => {
+    setSoloStartedAt(Date.now())
     driftElapsedRef.current = 0
     sessionPhaseRef.current = 'diving'
     setSessionPhase('diving')
@@ -1194,6 +1208,7 @@ export function FathomApp() {
 
   const handleDescend = useCallback((selectedMode: FathomMode) => {
     if (hasDescended) return
+    setSoloStartedAt(Date.now())
     setFathomMode(selectedMode)
     setHasDescended(true)
     setBeaconLeaving(true)
@@ -1263,6 +1278,10 @@ export function FathomApp() {
           windowDim={(beaconMounted && landingView === 'solo') || scheduledWaiting || (phase === 'descending' && descent > 0.62) || (settled && sessionPhase !== 'diving')}
           windowSlotRef={windowSlotRef}
           divePulse={divePulse}
+          windDeg={data?.windDeg ?? 0}
+          moonAltitude={moon?.altitude ?? -90}
+          moonIllumination={moon?.illumination ?? 0}
+          moonSide={moonSide}
           surfacePulse={surfacePulse}
         />
       </div>
