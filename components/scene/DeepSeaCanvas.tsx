@@ -7,7 +7,6 @@ import { MarineSnow } from './MarineSnow'
 import { ResonanceHeatmap } from './ResonanceHeatmap'
 import { CompanionLights } from './CompanionLights'
 import { SurfaceLight } from './SurfaceLight'
-import { SinkingThoughts } from './SinkingThoughts'
 
 export interface DeepSeaCanvasProps {
   progress?: number
@@ -35,8 +34,6 @@ export interface DeepSeaCanvasProps {
   companionCount?: number
   /** 浮上直前の 0..1（最後の 1 分で 0 → 1） */
   surfaceOutro?: number
-  /** 「沈める」たびに増える数 */
-  sinkPulse?: number
   snowAmount?: number
   /** 霧の濃さ 0..1 */
   fog?: number
@@ -48,6 +45,10 @@ export interface DeepSeaCanvasProps {
   windowDim?: boolean
   /** 入口の画面で、窓を置く場所 */
   windowSlotRef?: RefObject<HTMLDivElement | null>
+  /** 潜り始めるたびに増える数（窓を抜けて水の中へ入る演出） */
+  divePulse?: number
+  /** 浮上するたびに増える数 */
+  surfacePulse?: number
 }
 
 export function DeepSeaCanvas(props: DeepSeaCanvasProps) {
@@ -91,7 +92,6 @@ export function DeepSeaCanvas(props: DeepSeaCanvasProps) {
           />
 
           <CompanionLights count={props.companionCount || 0} />
-          <SinkingThoughts pulse={props.sinkPulse || 0} />
 
           <ResonanceHeatmap
             latestPulse={props.heatmapPulse}

@@ -35,9 +35,8 @@ export function ReminderControl({ reminder, suggestedMinute }: {
     )
   }
 
-  if (reminder.state === 'blocked') {
-    return <div className="font-mincho reminder-note">通知はブラウザの設定でオフになっています</div>
-  }
+  // 通知を断られている人には、何も出さない（ここからは設定を変えられないので、知らせても雑音になる）
+  if (reminder.state === 'blocked') return null
 
   const message = reminder.message ? <div className="font-mincho reminder-message">{reminder.message}</div> : null
 
