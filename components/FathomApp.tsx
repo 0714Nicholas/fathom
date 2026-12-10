@@ -329,6 +329,14 @@ const hudStyles = `
     .hud-btn.hud-clock { padding: 0; font-size: 12px; }
   }
 
+  /* スマホのブラウザー（ツールバーが出ている iPhone など）では、操作のあいだの余白を少し詰める */
+  @media (max-height: 760px) {
+    .landing-stage {
+      --landing-gap-m: 16px;
+      --landing-gap-l: 20px;
+    }
+  }
+
   /* 高さが足りない画面では、余白と文字を詰めて収める */
   @media (max-height: 620px) {
     .fathom-logo { top: 16px; }
