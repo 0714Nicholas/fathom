@@ -18,6 +18,8 @@ import { useFathomMemory } from '@/hooks/useFathomMemory'
 import { useAbyssalOverload } from '@/hooks/useAbyssalOverload'
 
 import { PORTS } from '@/lib/scene/ports'
+import { SONAR_CSS, SonarScope, bearingFromJapan, portsByBearing } from '@/components/SonarScope'
+import { createRoomId, readRoomFromUrl, roomChannelId, roomInviteUrl, writeRoomToUrl } from '@/lib/room'
 import { SITE_NAME, SITE_TAGLINE } from '@/lib/site'
 import { setNowPlaying } from '@/lib/audio/backgroundPlayback'
 import {
@@ -38,6 +40,8 @@ import { useSelfSeed } from '@/hooks/useSelfSeed'
 import { RestoreMemoryModal } from '@/components/auth/RestoreMemoryModal'
 
 const ROOM_ID = process.env.NEXT_PUBLIC_FATHOM_ROOM ?? 'global'
+// ひとりで潜る海のダイヤルは、日本から見た方位の順に並べる（回すとソナーの方位線も回る）
+const DIAL_PORTS = portsByBearing(PORTS)
 
 // scheduled = 定時潜航（メイン）、それ以外はソロ潜航
 export type FathomMode = 'scheduled' | 'meditate' | 'focus' | 'sleep'
@@ -245,6 +249,10 @@ const hudStyles = `
   .sea-landing .descend-word { font-size: 16px; letter-spacing: 0.3em; margin-right: -0.3em; }
   .landing-note { font-size: 12px; color: rgba(255, 255, 255, 0.72); text-align: center; }
   .sea-landing .landing-link { margin-top: 14px; font-size: 11px; text-transform: none; }
+  /* 仲間の部屋 */
+  .room-badge { display: inline-block; margin-bottom: 8px; padding: 2px 14px; border: 1px solid rgba(143, 216, 255, 0.35); border-radius: 999px; font-size: 11px; letter-spacing: 0.24em; color: rgba(190, 232, 255, 0.92); }
+  .landing-links { display: flex; justify-content: center; flex-wrap: wrap; column-gap: 22px; }
+  .invite-note { margin-top: 8px; max-width: 320px; font-size: 11px; line-height: 1.6; text-align: center; color: rgba(143, 216, 255, 0.9); word-break: break-all; }
   .sea-caption-main { font-size: 18px; line-height: 1.6; color: rgba(255, 255, 255, 0.95); }
   .sea-caption-sub { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 1.4em; margin-top: 2px; font-size: 12px; color: rgba(255, 255, 255, 0.68); }
   .hud-top-right .sea-caption-main { font-size: 14px; opacity: 0.85; }
@@ -480,7 +488,7 @@ function SeaCaptionText({ place, sea, align = 'center' }: { place: string, sea: 
 }
 
 // 定時潜航の入口（ランディングの既定画面）。上に今夜の約束、中央に「いまの海」の窓を置く
-function ScheduledDiveStage({ schedule, sea, windowSlotRef, othersDiving, othersWaiting, notifyToggle, onJoin, onSolo, isLeaving }: {
+function ScheduledDiveStage({ schedule, sea, windowSlotRef, othersDiving, othersWaiting, notifyToggle, onJoin, onSolo, isLeaving, inRoom, inviteNote, onInvite, onLeaveRoom }: {
   schedule: ScheduleState
   sea: SeaCaption | null
   windowSlotRef: React.RefObject<HTMLDivElement | null>
@@ -490,8 +498,14 @@ function ScheduledDiveStage({ schedule, sea, windowSlotRef, othersDiving, others
   onJoin: () => void
   onSolo: () => void
   isLeaving: boolean
+  /** 招待リンクで集まった、仲間だけの部屋にいる */
+  inRoom: boolean
+  inviteNote: string | null
+  onInvite: () => void
+  onLeaveRoom: () => void
 }) {
   const isDiving = schedule.phase === 'diving'
+  const together = inRoom ? '仲間と' : 'みんなで'
   const others = isDiving ? othersDiving : othersWaiting
   // schedule が 1 秒ごとに変わるので、描画のたびに計算し直せばよい
   const now = Date.now()
@@ -503,11 +517,12 @@ function ScheduledDiveStage({ schedule, sea, windowSlotRef, othersDiving, others
   return (
     <div aria-hidden={isLeaving} className="landing-stage sea-landing" style={{ opacity: isLeaving ? 0 : 1 }}>
       <div className="nightly font-mincho">
+        {inRoom ? <div className="room-badge">仲間の部屋</div> : null}
         <div className="nightly-title">
           <span className="phrase">
             {nightly.phase === 'before' ? `${isToday ? '今夜' : '明日の夜'}、${startsAt}。` : nightly.phase === 'gathering' ? 'まもなく、' : 'いま、'}
           </span>
-          <span className="phrase">{nightly.phase === 'diving' ? 'みんなで潜っています。' : 'みんなで潜る。'}</span>
+          <span className="phrase">{nightly.phase === 'diving' ? `${together}潜っています。` : `${together}潜る。`}</span>
         </div>
         <div className="nightly-sub">
           {isNightly
@@ -535,6 +550,18 @@ function ScheduledDiveStage({ schedule, sea, windowSlotRef, othersDiving, others
             : `${formatClock(schedule.remainingInPhase)} 後に、25分の潜航が始まります`}
           {!isNightly && others > 0 ? `　いま ${others}人` : ''}
         </div>
+        {/* 招待リンクを知っている人だけが、同じ潜航に集まる。名前もチャットもなく、見えるのは人数だけ */}
+        <div className="landing-links">
+          <button type="button" className="hud-btn landing-link" onClick={onInvite} disabled={isLeaving}>
+            <span className="font-mincho">{inRoom ? '仲間をもう一度誘う' : '仲間を誘って潜る'}</span>
+          </button>
+          {inRoom ? (
+            <button type="button" className="hud-btn landing-link" onClick={onLeaveRoom} disabled={isLeaving}>
+              <span className="font-mincho">みんなの海へ</span>
+            </button>
+          ) : null}
+        </div>
+        {inviteNote ? <div className="invite-note font-mincho" role="status">{inviteNote}</div> : null}
         <button type="button" className="hud-btn landing-link" onClick={onSolo} disabled={isLeaving}>
           <span className="font-mincho">ひとりで潜る（瞑想・睡眠・90分集中）</span>
         </button>
@@ -543,7 +570,7 @@ function ScheduledDiveStage({ schedule, sea, windowSlotRef, othersDiving, others
   )
 }
 
-function BeaconTuningStage({ onDescend, onOpenRestore, onBack, isLeaving, targetCity, isLoading, onSearch, onTuningChange, onCitySnap }: any) {
+function BeaconTuningStage({ onDescend, onOpenRestore, onBack, isLeaving, targetCity, isLoading, onSearch, onTuningChange, onCitySnap, windowSlotRef }: any) {
   const [mode, setMode] = useState<FathomMode>('focus')
   const [dialValue, setDialValue] = useState(50)
   const [isDragging, setIsDragging] = useState(false)
@@ -554,16 +581,16 @@ function BeaconTuningStage({ onDescend, onOpenRestore, onBack, isLeaving, target
 
   // 定時潜航の画面から来たときは、その海にダイヤルを合わせておく
   useEffect(() => {
-    const index = PORTS.findIndex((p) => p.query === targetCity)
-    if (index >= 0) setDialValue((index / (PORTS.length - 1)) * 100)
+    const index = DIAL_PORTS.findIndex((p) => p.query === targetCity)
+    if (index >= 0) setDialValue((index / (DIAL_PORTS.length - 1)) * 100)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
     if (!targetCity) {
-      const initialIndex = Math.floor(Math.random() * PORTS.length)
-      setDialValue((initialIndex / (PORTS.length - 1)) * 100)
-      onSearch(PORTS[initialIndex].query)
+      const initialIndex = Math.floor(Math.random() * DIAL_PORTS.length)
+      setDialValue((initialIndex / (DIAL_PORTS.length - 1)) * 100)
+      onSearch(DIAL_PORTS[initialIndex].query)
     }
   }, [targetCity, onSearch])
 
@@ -577,7 +604,7 @@ function BeaconTuningStage({ onDescend, onOpenRestore, onBack, isLeaving, target
       lastTuningUpdate.current = now
     }
 
-    const index = Math.round((val / 100) * (PORTS.length - 1))
+    const index = Math.round((val / 100) * (DIAL_PORTS.length - 1))
     
     if (index !== lastIndex.current) {
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
@@ -594,7 +621,7 @@ function BeaconTuningStage({ onDescend, onOpenRestore, onBack, isLeaving, target
       setIsDragging(false)
       onTuningChange(val, false)
 
-      const port = PORTS[index]
+      const port = DIAL_PORTS[index]
       if (targetCity !== port.query) {
         onSearch(port.query)
       }
@@ -607,18 +634,37 @@ function BeaconTuningStage({ onDescend, onOpenRestore, onBack, isLeaving, target
   }
 
   const isTuning = isDragging || isLoading
-  const currentPort = PORTS[Math.round((dialValue / 100) * (PORTS.length - 1))]
+  const currentIndex = Math.round((dialValue / 100) * (DIAL_PORTS.length - 1))
+  const currentPort = DIAL_PORTS[currentIndex]
+  const distanceKm = Math.round(bearingFromJapan(currentPort.lat, currentPort.lon).km / 100) * 100
+
+  // ソナーの点に触れたら、その海へすぐ合わせる
+  const pickPort = (index: number) => {
+    if (index === currentIndex && targetCity === DIAL_PORTS[index].query) return
+    if (dragTimeout.current) { window.clearTimeout(dragTimeout.current); dragTimeout.current = null }
+    setIsDragging(false)
+    setDialValue((index / (DIAL_PORTS.length - 1)) * 100)
+    lastIndex.current = index
+    if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(10)
+    onCitySnap()
+    onSearch(DIAL_PORTS[index].query)
+  }
 
   return (
     <div aria-hidden={isLeaving} className="landing-stage" style={{ opacity: isLeaving ? 0 : 1 }}>
       <LandingIntro sub={['ひとりで潜る ──', '海を選んで、自分のペースで。']} />
+
+      {/* 窓（球）はここに収まり、その上にソナーが重なる */}
+      <div ref={windowSlotRef} className="window-slot sonar-slot">
+        <SonarScope ports={DIAL_PORTS} selected={currentIndex} onPick={pickPort} busy={isTuning} />
+      </div>
 
       <div className="landing-inner">
         <div className="landing-col">
           {/* 選んでいる海。つまみを動かしているあいだも、名前を見ながら選べる */}
           <div className="font-mincho" style={{ textAlign: 'center', opacity: isTuning ? 0.6 : 1, transition: 'opacity 0.4s ease' }}>
             <div style={{ fontSize: 18, color: 'rgba(255, 255, 255, 0.95)' }}>{shortPlaceName(currentPort.label)}</div>
-            <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.68)' }}>{currentPort.label.split(' / ')[0]}</div>
+            <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.68)' }}>{currentPort.label.split(' / ')[0]}　日本から {distanceKm.toLocaleString('ja-JP')} km</div>
           </div>
 
           <input
@@ -760,6 +806,40 @@ export function FathomApp() {
 
   // 定時潜航
   const [landingView, setLandingView] = useState<'scheduled' | 'solo'>('scheduled')
+  // 招待リンク（?room=）で集まった、仲間だけの部屋。読み込み直しても同じ部屋に戻れる
+  const [roomId, setRoomId] = useState<string | null>(null)
+  const [inviteNote, setInviteNote] = useState<string | null>(null)
+  useEffect(() => { setRoomId(readRoomFromUrl()) }, [])
+  useEffect(() => {
+    if (!inviteNote) return
+    const id = window.setTimeout(() => setInviteNote(null), 4000)
+    return () => window.clearTimeout(id)
+  }, [inviteNote])
+
+  // 仲間を誘う：部屋がなければ作り、スマホは共有シート、PC はリンクをコピーする
+  const handleInvite = useCallback(async () => {
+    const id = roomId ?? createRoomId()
+    if (!roomId) { writeRoomToUrl(id); setRoomId(id) }
+    const url = roomInviteUrl(id)
+    const text = '一緒に潜ろう。同じ海で、同じ音を聞きながら25分。'
+    if (typeof navigator.share === 'function' && window.matchMedia('(pointer: coarse)').matches) {
+      try { await navigator.share({ title: SITE_NAME, text, url }); return } catch (e) {
+        if ((e as Error).name === 'AbortError') return
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text + '\n' + url)
+      setInviteNote('招待リンクをコピーしました。LINE などに貼って送ってください')
+    } catch {
+      setInviteNote(url)
+    }
+  }, [roomId])
+
+  const handleLeaveRoom = useCallback(() => {
+    writeRoomToUrl(null)
+    setRoomId(null)
+    setInviteNote(null)
+  }, [])
   const [scheduledWaiting, setScheduledWaiting] = useState(false)
   const [lastDiveCount, setLastDiveCount] = useState(1)
   const maxDiversRef = useRef(1)
@@ -882,8 +962,9 @@ export function FathomApp() {
   // 潜航をやめて入口へ戻る。音を引かせてから読み込み直すので、潜った記録も残る
   const leaveDive = useCallback(() => {
     setVolume(0)
-    window.setTimeout(() => window.location.assign('/'), 500)
-  }, [setVolume])
+    // 仲間の部屋にいたら、同じ部屋の入口へ戻る
+    window.setTimeout(() => window.location.assign(roomId ? `/?room=${roomId}` : '/'), 500)
+  }, [setVolume, roomId])
 
   const toggleClock = useCallback(() => {
     setShowClock(prev => {
@@ -1042,7 +1123,7 @@ export function FathomApp() {
     : (hasDescended ? 'solo' : 'landing')
 
   const { latestHeatmapPulse, sendResonance, presenceByStatus } = useRealtimeLetters({
-    roomId: ROOM_ID, selfId: selfId || 'loading', selfName: 'visitor', city: data?.city, depth: progress, descent,
+    roomId: roomId ? roomChannelId(roomId) : ROOM_ID, selfId: selfId || 'loading', selfName: 'visitor', city: data?.city, depth: progress, descent,
     currentWeatherSnapshot: weatherSnapshot, preferredLang: null, onRemoteResonance: handleRemoteResonance,
     enableFirstSurfacing: false,
     firstSurfacingGraceMs: 1600,
@@ -1236,7 +1317,7 @@ export function FathomApp() {
 
   return (
     <main className="scene-root" style={{ background: '#02050a' }}>
-      <style>{hudStyles}</style>
+      <style>{hudStyles + SONAR_CSS}</style>
 
       {showRestoreModal && (
         <RestoreMemoryModal 
@@ -1316,6 +1397,10 @@ export function FathomApp() {
           onJoin={handleJoinScheduled}
           onSolo={() => setLandingView('solo')}
           isLeaving={beaconLeaving}
+          inRoom={roomId != null}
+          inviteNote={inviteNote}
+          onInvite={handleInvite}
+          onLeaveRoom={handleLeaveRoom}
         />
       ) : null}
 
@@ -1324,6 +1409,7 @@ export function FathomApp() {
           onDescend={handleDescend}
           onOpenRestore={() => setShowRestoreModal(true)}
           onBack={() => setLandingView('scheduled')}
+          windowSlotRef={windowSlotRef}
           isLeaving={beaconLeaving}
           targetCity={city} 
           resolvedCity={data?.city ?? null} 
@@ -1448,7 +1534,7 @@ export function FathomApp() {
               <SeaCaptionText place={currentPortLabel ? shortPlaceName(currentPortLabel) : (data?.city ?? '')} sea={seaCaption} align="right" />
               {fathomMode === 'scheduled' ? (
                 <div className="font-mincho hud-presence">
-                  {isNightlyDive(schedule.diveStartsAt) && sessionPhase !== 'interval' ? 'みんなの潜航　' : ''}
+                  {roomId ? '仲間の部屋　' : isNightlyDive(schedule.diveStartsAt) && sessionPhase !== 'interval' ? 'みんなの潜航　' : ''}
                   {sessionPhase === 'interval'
                     ? (waitersNow > 1 ? `水面に ${waitersNow}人` : '水面にあなたひとり')
                     : (diversNow > 1 ? `${diversNow}人で潜っています` : 'いまは貸し切りの海')}

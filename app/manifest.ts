@@ -4,7 +4,7 @@ import { SITE_DESCRIPTION } from '@/lib/site'
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: 'Minasoko — みんなで潜る集中タイマー',
+    name: 'Minasoko — 世界の果ての海に、みんなで潜る',
     short_name: 'MINASOKO',
     description: SITE_DESCRIPTION,
     lang: 'ja',

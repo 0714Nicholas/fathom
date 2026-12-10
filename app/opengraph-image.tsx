@@ -50,7 +50,7 @@ export default async function OpengraphImage() {
             <span>深海の音と景色になる。</span>
           </div>
           <div style={{ marginTop: 28, fontSize: 28, color: 'rgba(235, 245, 252, 0.72)' }}>
-            {`毎晩${NIGHTLY_HOUR_JST}時、みんなで潜る集中タイマー`}
+            {`毎晩${NIGHTLY_HOUR_JST}時、みんなで25分潜る。`}
           </div>
           <div style={{ marginTop: 40, fontSize: 16, letterSpacing: '0.14em', color: 'rgba(143, 216, 255, 0.7)' }}>
             {`LIVE WEATHER FROM ${PORTS.length} REMOTE SEAS · NO SIGN-UP`}
