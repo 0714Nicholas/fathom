@@ -109,8 +109,17 @@ export function SonarScope({ ports, selected, onPick, busy }: {
 }
 
 export const SONAR_CSS = `
-  /* ソナーは点を指で選ぶので、定時潜航の窓より小さくなりすぎないようにする */
-  .sonar-slot { position: relative; flex: 1 1 auto; min-height: min(300px, 38vh); }
+  /* ソナーは、下の操作（モード・潜る・戻る）を並べたあとの残りの高さに収める。
+     前は min(300px, 38vh) で固定していたため、iPhone では下の「みんなで潜る」が画面の外に出ていた。
+     ふだんは前と同じ大きさで、足りないときだけ縮む。点を指で選ぶので 150px より小さくはしない */
+  .sonar-slot { position: relative; flex: 1 1 min(300px, 38vh); min-height: 150px; }
+  /* 足りないときは、まず下の余白を詰めて、ソナーはできるだけ大きく残す */
+  .landing-stage:has(.sonar-slot)::after { flex-shrink: 20; }
+  /* ツールバーが出ている iPhone（高さ 660px ほど）でも、いちばん下の「かつての座標から潜る」まで収める */
+  @media (max-height: 680px) {
+    .sonar-slot { min-height: 130px; }
+    .landing-stage:has(.sonar-slot) { --landing-gap-m: 12px; --landing-gap-l: 14px; }
+  }
   .sonar { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
   .sonar-scope { position: relative; border-radius: 50%; pointer-events: auto; }
   .sonar-scope svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; cursor: crosshair; touch-action: manipulation; }
