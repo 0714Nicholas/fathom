@@ -21,7 +21,7 @@ import { PORTS } from '@/lib/scene/ports'
 import { SONAR_CSS, SonarScope, bearingFromJapan, portsByBearing } from '@/components/SonarScope'
 import { createRoomId, readRoomFromUrl, roomChannelId, roomInviteUrl, writeRoomToUrl } from '@/lib/room'
 import { SITE_NAME, SITE_TAGLINE } from '@/lib/site'
-import { setNowPlaying } from '@/lib/audio/backgroundPlayback'
+import { setDiveProgress, setNowPlaying } from '@/lib/audio/backgroundPlayback'
 import {
   SCHEDULED_BREAK_MS,
   SCHEDULED_DIVE_MS,
@@ -1154,10 +1154,37 @@ export function FathomApp() {
     ? schedule.port.label
     : (PORTS.find((p) => p.query === city)?.label ?? null)
 
-  // ロック画面に、いま潜っている海の名前を出す
+  // ロック画面に、いま潜っている海と、その海の様子を出す（「小笠原諸島 — いま穏やか」）。
+  // 海を切り替えた直後は、新しい天気が届くまで海の名前だけにする（前の海の天気を出さない）
+  const nowPlayingPlace = currentPortLabel ? shortPlaceName(currentPortLabel) : SITE_NAME
+  const nowPlayingTitle = seaCaption ? `${nowPlayingPlace} — いま${seaCaption.word}` : nowPlayingPlace
+  const nowPlayingAlbum = sessionPhase === 'interval' || scheduledWaiting
+    ? '水面で休憩'
+    : fathomMode === 'scheduled' ? 'みんなで潜る　25分'
+    : fathomMode === 'meditate' ? '瞑想　25分'
+    : fathomMode === 'focus' ? '集中　90分'
+    : '睡眠　60分'
   useEffect(() => {
-    if (audio.running) setNowPlaying(currentPortLabel ?? SITE_NAME)
-  }, [audio.running, currentPortLabel])
+    if (audio.running) setNowPlaying({ title: nowPlayingTitle, album: nowPlayingAlbum })
+  }, [audio.running, nowPlayingTitle, nowPlayingAlbum])
+
+  // ロック画面の再生バーに、いまの区切り（潜航・休憩）の進み具合を出す。
+  // 端末が自分で進めるので、区切りが変わったときと、1 分ごとの合わせ直しだけで足りる
+  const progressPhaseMs = sessionPhase === 'completed' ? 0
+    : fathomMode === 'scheduled' ? (schedule.phase === 'diving' && !scheduledWaiting ? SCHEDULED_DIVE_MS : SCHEDULED_BREAK_MS)
+    : fathomMode === 'meditate' ? (sessionPhase === 'interval' ? BREAK_MS : WORK_MS)
+    : fathomMode === 'focus' ? FOCUS_MS
+    : SLEEP_MS
+  useEffect(() => {
+    if (!audio.running || progressPhaseMs <= 0) {
+      setDiveProgress(null)
+      return
+    }
+    const remaining = remainingSessionMs(fathomMode, elapsedMs)
+    setDiveProgress({ durationMs: progressPhaseMs, positionMs: progressPhaseMs - remaining })
+    // elapsedMs は毎秒変わるので、依存に入れずに minuteNow で 1 分ごとに合わせ直す
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audio.running, fathomMode, progressPhaseMs, sessionPhase, minuteNow])
   const openedFromPush = useOpenedFromPush()
   useDiveLog(hasDescended && settled && sessionPhase === 'diving', {
     seed: selfId,
