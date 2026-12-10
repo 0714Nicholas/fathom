@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 // 🚨 修正：あなたのファイルに合わせて getSupabaseClient をインポートします
 import { getSupabaseClient } from '@/lib/supabase/client'
+import { getKarma, ensureKarma, saveKarma } from '@/lib/supabase/karma'
 
 // seed は FathomApp の useSelfSeed から受け取る。
 // ここで useSelfSeed を呼ぶと初回訪問時に別の座標がもう一つ生成され、
@@ -28,24 +29,16 @@ export function useFathomMemory(isActive: boolean, seed: string | null) {
     }
 
     const loadKarma = async () => {
-      // 新規ダイバーは行がまだ無いので、.single() だと 406 エラーになる
-      const { data } = await supabase
-        .from('crystal_karma')
-        .select('*')
-        .eq('seed', seed)
-        .maybeSingle()
+      // 座標を渡したときだけ、その 1 行を返す関数で読む（表を丸ごと読ませないため）
+      const { karma, error } = await getKarma(supabase, seed)
 
-      if (data) {
-        setDiveTimeMs(data.total_age_ms || 0)
-        setReleaseCount(data.total_releases || 0)
-        savedTimeRef.current = data.total_age_ms || 0
-      } else {
+      if (karma) {
+        setDiveTimeMs(karma.totalAgeMs)
+        setReleaseCount(karma.totalReleases)
+        savedTimeRef.current = karma.totalAgeMs
+      } else if (!error) {
         // 新規ダイバーの場合は初期レコードを作成
-        await supabase.from('crystal_karma').insert({
-          seed,
-          total_age_ms: 0,
-          total_releases: 0
-        })
+        await ensureKarma(supabase, seed)
       }
       setIsLoaded(true)
     }
@@ -68,10 +61,7 @@ export function useFathomMemory(isActive: boolean, seed: string | null) {
           
           if (syncTimeoutRef.current) window.clearTimeout(syncTimeoutRef.current)
           syncTimeoutRef.current = window.setTimeout(async () => {
-            await supabase
-              .from('crystal_karma')
-              .update({ total_age_ms: nextTime, updated_at: new Date().toISOString() })
-              .eq('seed', seed)
+            await saveKarma(supabase, seed, { totalAgeMs: nextTime })
           }, 1000) 
         }
         
@@ -94,11 +84,7 @@ export function useFathomMemory(isActive: boolean, seed: string | null) {
       
       // DB通信可能な場合のみ即時保存
       if (supabase) {
-        supabase
-          .from('crystal_karma')
-          .update({ total_releases: nextCount, updated_at: new Date().toISOString() })
-          .eq('seed', seed)
-          .then()
+        void saveKarma(supabase, seed, { totalReleases: nextCount })
       }
       
       return nextCount

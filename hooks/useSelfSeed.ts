@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { generateFathomCoordinate, isValidFathomCoordinate, formatCoordinateForSystem } from '@/lib/identity/coordinates'
 import { getSupabaseClient } from '@/lib/supabase/client'
+import { karmaExists } from '@/lib/supabase/karma'
 
 const SEED_KEY = 'fathom:self-id'
 
@@ -38,19 +39,14 @@ export function useSelfSeed() {
   }, [])
 
   // 座標を知っていれば復帰できる設計（アカウントは持たない）。
-  // 訪れたことのある座標には crystal_karma の行があるので、それで実在を確かめる
+  // 訪れたことのある座標には crystal_karma の行があるので、それで実在を確かめる（その 1 行だけを問い合わせる）
   const restoreSeed = useCallback(async (inputSeed: string) => {
     const formatted = formatCoordinateForSystem(inputSeed)
     if (!isValidFathomCoordinate(formatted)) return false
 
     const supabase = getSupabaseClient()
     if (supabase) {
-      const { data, error } = await supabase
-        .from('crystal_karma')
-        .select('seed')
-        .eq('seed', formatted)
-        .limit(1)
-      if (error || !data?.length) return false
+      if (!(await karmaExists(supabase, formatted))) return false
     }
 
     if (!writeStoredSeed(formatted)) return false
