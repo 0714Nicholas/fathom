@@ -5,6 +5,7 @@ import { pauseBackgroundPlayback, restoreBackgroundPlayback, startBackgroundPlay
 import { weatherToSound } from '@/lib/weather/seaCondition'
 import { createSpacePanner, glide, placeAt, surfaceHeight } from '@/lib/audio/space'
 import { chordAt, midiToHz, seaKey } from '@/lib/audio/harmony'
+import { emitSeaEvent } from '@/lib/scene/seaEvents'
 
 export const DEFAULT_MASTER_VOLUME = 0.8
 
@@ -21,13 +22,15 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
 
 type SoundKnobs = ReturnType<typeof weatherToSound>
 
-// 雨粒・氷の粒に使う、短く減衰するノイズ
-function createDropBuffer(ctx: AudioContext, durationSec: number = 0.03) {
+// 雨粒・氷の粒に使う、短く減衰するノイズ。attackSec を与えると、いきなり鳴らずに丸く立ち上がる
+function createDropBuffer(ctx: AudioContext, durationSec: number = 0.03, attackSec: number = 0) {
   const length = Math.floor(ctx.sampleRate * durationSec)
+  const rise = Math.floor(ctx.sampleRate * attackSec)
   const buffer = ctx.createBuffer(1, length, ctx.sampleRate)
   const data = buffer.getChannelData(0)
   for (let i = 0; i < length; i++) {
-    data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 4)
+    const attack = i < rise ? 0.5 - 0.5 * Math.cos(Math.PI * i / rise) : 1
+    data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 4) * attack
   }
   return buffer
 }
@@ -118,7 +121,7 @@ function ringBowl(ctx: AudioContext, dest: AudioNode, at: number, f0: number, pa
       osc.connect(gain).connect(dest)
       osc.start(at)
       osc.stop(at + decay + 0.1)
-      osc.onended = () => gain.disconnect()
+      osc.addEventListener('ended', () => gain.disconnect())
     }
     lastStop = Math.max(lastStop, at + decay + 0.1)
   }
@@ -654,6 +657,7 @@ export function useDeepSeaAudio(opts: {
       const { chord, index } = chordAt(key, seed, (Date.now() - epoch) / 1000)
       if (index === shown) return
       shown = index
+      emitSeaEvent({ type: 'chord', degree: chord.rootDegree })
       const now = ctx.currentTime
       chord.midis.forEach((midi, i) => {
         const v = harmony.voices[i]
@@ -673,7 +677,7 @@ export function useDeepSeaAudio(opts: {
     }
     apply(3)
     const id = window.setInterval(() => apply(10), 2000)
-    return () => window.clearInterval(id)
+    return () => { window.clearInterval(id); emitSeaEvent({ type: 'chord', degree: -1 }) }
   }, [running, graphId, seaName, harmonyEpoch])
 
   // --- 浮上の合図：潜航の最後の 1 分、和音がゆっくり 1 オクターブ上へ昇っていく ---
@@ -751,10 +755,12 @@ export function useDeepSeaAudio(opts: {
     const dropBuffer = dropBufferRef.current
     const pool = dropPoolRef.current
     const TICK_MS = 60
+    // 氷の粒は 1 粒ずつ離れて鳴るので、雨粒のように鋭いと雑音に聞こえる。6ms かけて丸く立ち上げる
+    const grainBuffer = createDropBuffer(ctx, 0.05, 0.006)
 
-    const spawn = (opts: { freqMin: number, freqMax: number, gain: number, rate: [number, number] }) => {
+    const spawn = (opts: { freqMin: number, freqMax: number, gain: number, rate: [number, number], buffer?: AudioBuffer }) => {
       const src = ctx.createBufferSource()
-      src.buffer = dropBuffer
+      src.buffer = opts.buffer ?? dropBuffer
       src.playbackRate.value = opts.rate[0] + Math.random() * (opts.rate[1] - opts.rate[0])
       const filter = ctx.createBiquadFilter()
       filter.type = 'bandpass'
@@ -793,7 +799,7 @@ export function useDeepSeaAudio(opts: {
       // 雪の夜は静か。ときどき高く小さな氷の粒が鳴るだけ
       const flakes = countFor(snow * 0.8)
       for (let i = 0; i < flakes; i++) {
-        spawn({ freqMin: 5000 * highCap, freqMax: 8000 * highCap, gain: 0.025, rate: [1.8, 2.6] })
+        spawn({ freqMin: 3200 * highCap, freqMax: 5600 * highCap, gain: 0.016, rate: [0.9, 1.3], buffer: grainBuffer })
       }
     }, TICK_MS)
 
@@ -817,6 +823,8 @@ export function useDeepSeaAudio(opts: {
       const now = ctx.currentTime
       const angle = Math.random() * Math.PI * 2
       const panner = createSpacePanner(ctx, { x: Math.cos(angle) * 18, y: -6 - Math.random() * 8, z: Math.sin(angle) * 18 })
+      // 映像：鳴いた方角の下の遠くが、かすかに明るむ（前は -z）
+      emitSeaEvent({ type: 'whale', x: Math.cos(angle), front: (1 - Math.sin(angle)) / 2, level })
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()
       osc.type = 'sine'
@@ -837,40 +845,50 @@ export function useDeepSeaAudio(opts: {
       osc.onended = () => { gain.disconnect(); panner.disconnect(); direct.disconnect() }
     }
 
+    // 泡の 1 粒。以前は 0.01 秒で立ち上がり 0.06 秒で消える高めの音で、イヤホンでは「プチッ」という雑音に聞こえた。
+    // 低く、ゆっくり立ち上がって尾を引く「コポ…」にする。音が長くなる分、全体の大きさが前より大きくならないよう、山は低くしている
+    const bubble = (t: number, freq: number, peak: number, dest: AudioNode) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(freq, t)
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.3, t + 0.16)
+      gain.gain.setValueAtTime(0, t)
+      gain.gain.linearRampToValueAtTime(peak, t + 0.035)
+      gain.gain.setTargetAtTime(0, t + 0.035, 0.07)
+      osc.connect(gain).connect(dest)
+      osc.start(t)
+      osc.stop(t + 0.6)
+      osc.addEventListener('ended', () => gain.disconnect())
+      return osc
+    }
+
     // 立体音：小さな泡が、足元から耳の横を通って上へ昇っていく
     const bubblesRising = (count: number, level: number) => {
       const now = ctx.currentTime
-      const step = 0.12 + Math.random() * 0.08
+      const step = 0.26 + Math.random() * 0.14
       const side = Math.random() < 0.5 ? -1 : 1
       const from = { x: side * (0.6 + Math.random() * 0.8), y: -1.5, z: -0.5 + Math.random() }
       const to = { x: from.x * 0.8, y: 2.5, z: from.z }
       const panner = createSpacePanner(ctx, from)
-      glide(panner, from, to, now, step * count + 0.2)
+      glide(panner, from, to, now, step * count + 0.6)
+      // 映像：音が聞こえる側を、同じ間隔で泡が昇っていく
+      emitSeaEvent({ type: 'bubbles', side, count, step })
       const filter = ctx.createBiquadFilter()
       filter.type = 'lowpass'
-      filter.frequency.value = focusRef.current.focusMix ? 500 : 800
+      filter.frequency.value = focusRef.current.focusMix ? 380 : 520
+      filter.Q.value = 0.5
       panner.connect(filter).connect(masterGainRef.current!)
       const reverbSend = ctx.createGain()
-      reverbSend.gain.value = 0.3
+      reverbSend.gain.value = 0.45
       filter.connect(reverbSend).connect(reverbRef.current!)
 
       let last: OscillatorNode | null = null
       for (let i = 0; i < count; i++) {
-        const t = now + i * step + Math.random() * 0.04
-        const osc = ctx.createOscillator()
-        const gain = ctx.createGain()
-        osc.type = 'sine'
+        const t = now + i * step + Math.random() * 0.06
         // 昇るほど泡は小さく、音は少し高くなる
-        const startFreq = (250 + Math.random() * 150) * (1 + i * 0.08)
-        osc.frequency.setValueAtTime(startFreq, t)
-        osc.frequency.exponentialRampToValueAtTime(startFreq * 1.5, t + 0.04)
-        gain.gain.setValueAtTime(0, t)
-        gain.gain.linearRampToValueAtTime(0.12 * level * (1 - i * 0.1), t + 0.01)
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.06)
-        osc.connect(gain).connect(panner)
-        osc.start(t)
-        osc.stop(t + 0.1)
-        last = osc
+        const startFreq = (150 + Math.random() * 90) * (1 + i * 0.06)
+        last = bubble(t, startFreq, 0.05 * level * (1 - i * 0.12), panner)
       }
       if (last) last.onended = () => { panner.disconnect(); filter.disconnect(); reverbSend.disconnect() }
     }
@@ -902,6 +920,7 @@ export function useDeepSeaAudio(opts: {
         osc.frequency.exponentialRampToValueAtTime(startFreq * 0.5, ctx.currentTime + 3.0) 
         
         panner.pan.value = Math.random() * 2 - 1 
+        emitSeaEvent({ type: 'whale', x: panner.pan.value, front: 1, level })
         
         gain.gain.setValueAtTime(0, ctx.currentTime)
         gain.gain.linearRampToValueAtTime((0.1 + Math.random() * 0.1) * level, ctx.currentTime + 1.0)
@@ -913,32 +932,18 @@ export function useDeepSeaAudio(opts: {
         osc.start()
         osc.stop(ctx.currentTime + 4.5)
       } else {
-        const osc = ctx.createOscillator()
-        const gain = ctx.createGain()
         const panner = ctx.createStereoPanner()
         const filter = ctx.createBiquadFilter()
-        
-        osc.type = 'sine'
-        const startFreq = 250 + Math.random() * 150
-        osc.frequency.setValueAtTime(startFreq, ctx.currentTime)
-        osc.frequency.exponentialRampToValueAtTime(startFreq * 1.5, ctx.currentTime + 0.04) 
-        
         filter.type = 'lowpass'
-        filter.frequency.value = isFocus ? 500 : 800
-
+        filter.frequency.value = isFocus ? 380 : 520
+        filter.Q.value = 0.5
         panner.pan.value = Math.random() * 2 - 1
-
-        gain.gain.setValueAtTime(0, ctx.currentTime)
-        gain.gain.linearRampToValueAtTime(0.15 * level, ctx.currentTime + 0.01)
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.06)
-        
-        osc.connect(gain).connect(filter).connect(panner).connect(masterGainRef.current!)
+        filter.connect(panner).connect(masterGainRef.current!)
         const reverbSend = ctx.createGain()
-        reverbSend.gain.value = 0.3
+        reverbSend.gain.value = 0.45
         panner.connect(reverbSend).connect(reverbRef.current!)
-
-        osc.start()
-        osc.stop(ctx.currentTime + 0.1)
+        bubble(ctx.currentTime, 150 + Math.random() * 90, 0.06 * level, filter)
+        emitSeaEvent({ type: 'bubbles', side: panner.pan.value, count: 1, step: 0 })
       }
       
       timeoutId = window.setTimeout(scheduleEcosystem, nextDelay())

@@ -7,6 +7,7 @@ import { MarineSnow } from './MarineSnow'
 import { ResonanceHeatmap } from './ResonanceHeatmap'
 import { CompanionLights } from './CompanionLights'
 import { SurfaceLight } from './SurfaceLight'
+import { ChordTint, SoundBubbles, WhaleGlow } from './SoundVisuals'
 
 export interface DeepSeaCanvasProps {
   progress?: number
@@ -72,7 +73,15 @@ export function DeepSeaCanvas(props: DeepSeaCanvasProps) {
             progress={props.progress || 0}
             clouds={props.clouds || 0}
             outro={props.surfaceOutro || 0}
+            sunAltitude={props.sunAltitude}
+            moonAltitude={props.moonAltitude}
+            moonIllumination={props.moonIllumination}
           />
+
+          {/* 聞こえる音を、目にも見せる */}
+          <ChordTint progress={props.progress || 0} />
+          <WhaleGlow />
+          <SoundBubbles />
 
           <SeaWindow {...props} />
 

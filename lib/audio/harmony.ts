@@ -15,12 +15,12 @@ export type ModeName = keyof typeof MODES
 
 // 海の性格に合わせた旋法。載っていない海は名前から決める
 const SEA_MODES: Record<string, ModeName> = {
-  Svalbard: 'aeolian', Nuuk: 'dorian', Utqiagvik: 'aeolian', Tromso: 'dorian', Iqaluit: 'aeolian',
+  Svalbard: 'aeolian', Nuuk: 'dorian', Utqiagvik: 'aeolian', Galapagos: 'mixolydian', Rodrigues: 'lydian',
   'Tristan da Cunha': 'lydian', 'Easter Island': 'mixolydian', Pitcairn: 'lydian', 'Faroe Islands': 'dorian', Azores: 'ionian',
-  Ushuaia: 'dorian', 'Punta Arenas': 'aeolian', Stanley: 'dorian', Grytviken: 'aeolian',
-  Petropavlovsk: 'aeolian', Reykjavik: 'dorian', Churchill: 'aeolian', Vardo: 'aeolian', Socotra: 'mixolydian',
+  Ushuaia: 'dorian', 'Lord Howe Island': 'ionian', Stanley: 'dorian', Grytviken: 'aeolian',
+  Petropavlovsk: 'aeolian', 'El Nido': 'ionian', Churchill: 'aeolian', Vardo: 'aeolian', Socotra: 'mixolydian',
   Ogasawara: 'lydian', Nemuro: 'dorian', Yonaguni: 'mixolydian',
-  'Cape of Good Hope': 'mixolydian', Brest: 'dorian', "St. John's": 'aeolian',
+  'Cape of Good Hope': 'mixolydian', 'Cook Islands': 'lydian', "St. John's": 'aeolian',
 }
 
 function hash(text: string): number {
