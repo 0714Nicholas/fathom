@@ -228,7 +228,16 @@ export function useDeepSeaAudio(opts: {
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
     if (!AudioContextClass) return
     
-    const ctx = new AudioContextClass()
+    // 'playback'：音を作る余裕（バッファ）を大きく取る。
+    // 立体音（HRTF のパンナーが十数個）と 6 秒の残響を、その場で計算している。
+    // 初期設定（反応の速さ優先）だと、鯨や泡の音が重なった瞬間に計算が間に合わず、プチプチと途切れることがある。
+    // 静かな音楽で、操作への反応が少し遅れても困らないので、余裕を優先する
+    let ctx: AudioContext
+    try {
+      ctx = new AudioContextClass({ latencyHint: 'playback' })
+    } catch {
+      ctx = new AudioContextClass()
+    }
     ctxRef.current = ctx
     const spatial = spatialRef.current
     spatialActiveRef.current = spatial
