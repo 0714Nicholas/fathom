@@ -63,6 +63,10 @@ export function startBackgroundPlayback(handlers: PlaybackHandlers) {
     navigator.mediaSession.playbackState = 'playing'
     navigator.mediaSession.setActionHandler('play', handlers.onPlay)
     navigator.mediaSession.setActionHandler('pause', handlers.onPause)
+    // 曲を送る・早送りする操作は無い。押せない、と伝えておく
+    for (const action of ['previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto'] as MediaSessionAction[]) {
+      try { navigator.mediaSession.setActionHandler(action, null) } catch { /* 対応していない操作は飛ばす */ }
+    }
   }
 }
 
@@ -76,11 +80,31 @@ export function restoreBackgroundPlayback() {
   if (keepAlive?.paused) keepAlive.play().catch(() => { /* 次の操作で再開できる */ })
 }
 
-export function setNowPlaying(title: string) {
+// ロック画面の表示。title は「小笠原諸島 — いま穏やか」、album は「みんなの潜航」など
+export function setNowPlaying(info: { title: string, album?: string }) {
   if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return
+  // iPhone では、画像のアドレスを省略せずに書かないと読み込まれないことがある
+  const artwork = (src: string, sizes: string) => ({ src: new URL(src, window.location.origin).href, sizes, type: 'image/png' })
   navigator.mediaSession.metadata = new MediaMetadata({
-    title,
+    title: info.title,
     artist: SITE_NAME,
-    artwork: [{ src: '/icon-512x512.png', sizes: '512x512', type: 'image/png' }],
+    album: info.album ?? '',
+    artwork: [artwork('/icon-192x192.png', '192x192'), artwork('/icon-512x512.png', '512x512')],
   })
+}
+
+// ロック画面の再生バーに、潜航の進み具合を出す。
+// これが無いと、裏で流している 1 秒の無音の長さ（0:00 / -0:01）が出てしまう。
+// 再生中は端末が自分で進めるので、区切り（潜航・休憩）が変わったときと、ときどきの合わせ直しだけでよい
+export function setDiveProgress(progress: { durationMs: number, positionMs: number } | null) {
+  if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') return
+  try {
+    if (!progress || progress.durationMs <= 0) {
+      navigator.mediaSession.setPositionState()
+      return
+    }
+    const duration = progress.durationMs / 1000
+    const position = Math.min(duration, Math.max(0, progress.positionMs / 1000))
+    navigator.mediaSession.setPositionState({ duration, position, playbackRate: 1 })
+  } catch { /* 古いブラウザでは何もしない */ }
 }
