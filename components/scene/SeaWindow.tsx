@@ -32,7 +32,6 @@ const fragmentShader = `
   uniform float uReady;   // 天気が届いたら 1
   uniform float uDepth;   // 潜った深さ 0..1
   uniform float uDim;     // 文字を重ねるとき 1
-  uniform float uCharge;
   uniform float uFlash;
   uniform float uUnder;   // 潜る・浮上する瞬間に、水の中を見せる割合
   uniform float uWater;   // 水面の高さ。0 で水平線、1 で視界の上まで沈んだところ
@@ -240,8 +239,7 @@ const fragmentShader = `
     // 文字を重ねるときは暗くする。夜の海はもともと暗いので、控えめに
     col *= mix(1.0, mix(0.62, 0.26, day), uDim * (1.0 - uCover));
 
-    // 深呼吸：吸うと暗く沈み、吐くと青く満ちる
-    col *= 1.0 - uCharge * 0.75;
+    // 合図や共鳴のとき、青く満ちる
     col += vec3(0.10, 0.36, 0.60) * uFlash * (0.65 - r2 * 0.4);
 
     // ガラス：縁はなめらかに海へ溶け、ふちにだけ細い光が残る
@@ -264,15 +262,13 @@ const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
 
 export function SeaWindow({
   progress = 0, windSpeed = 0, clouds = 0, rainAmount = 0, snowAmount = 0, fog = 0, sunAltitude = 0, seaReady = false,
-  windowDim = false, windowSlotRef, resonancePulse = 0, isCharging = false,
-  onChargeStart, onChargeStop, onChargeCancel, isTuning = false, divePulse = 0, surfacePulse = 0,
+  windowDim = false, windowSlotRef, resonancePulse = 0, isTuning = false, divePulse = 0, surfacePulse = 0,
   windDeg = 0, temp = 15, moonAltitude = -90, moonIllumination = 0, moonSide = 1,
 }: DeepSeaCanvasProps) {
   const groupRef = useRef<THREE.Group>(null)
   const materialRef = useRef<THREE.ShaderMaterial>(null)
   const prevPulse = useRef(resonancePulse)
   const flash = useRef(0)
-  const charge = useRef(0)
   const placed = useRef(false)
   const base = useRef({ x: 0, y: 0, scale: 1 })
   const seen = useRef({ dive: divePulse, surface: surfacePulse })
@@ -282,7 +278,7 @@ export function SeaWindow({
   const shaderArgs = useMemo(() => ({
     uniforms: {
       ...Object.fromEntries(
-        ['uTime', 'uWind', 'uRain', 'uSnow', 'uClouds', 'uFog', 'uSun', 'uReady', 'uDepth', 'uDim', 'uCharge', 'uFlash', 'uUnder', 'uWater', 'uAbyss', 'uCover', 'uWarm', 'uMoonAlt', 'uMoonIllum', 'uMoonSide']
+        ['uTime', 'uWind', 'uRain', 'uSnow', 'uClouds', 'uFog', 'uSun', 'uReady', 'uDepth', 'uDim', 'uFlash', 'uUnder', 'uWater', 'uAbyss', 'uCover', 'uWarm', 'uMoonAlt', 'uMoonIllum', 'uMoonSide']
           .map((name) => [name, { value: 0 }]),
       ) as Record<string, { value: number }>,
       uWindDir: { value: new THREE.Vector2(0, 1) },
@@ -303,7 +299,6 @@ export function SeaWindow({
       prevPulse.current = resonancePulse
     }
     flash.current = THREE.MathUtils.lerp(flash.current, 0, delta * 0.8)
-    charge.current = THREE.MathUtils.lerp(charge.current, isCharging ? 1 : 0, delta * (isCharging ? 1.5 : 4))
 
     const ease = (name: string, target: number, speed: number) => {
       u[name].value = THREE.MathUtils.lerp(u[name].value, target, Math.min(1, delta * speed))
@@ -328,7 +323,6 @@ export function SeaWindow({
     ease('uReady', seaReady && !isTuning ? 1 : 0, 1.3)
     ease('uDepth', progress, 1)
     ease('uDim', windowDim ? 1 : 0, 1.6)
-    u.uCharge.value = charge.current
     u.uFlash.value = flash.current
 
     // 潜る瞬間：窓が画面いっぱいに近づき、水面を抜けて水の中へ。深みで暗くなり、そこから小さな窓がまた現れる。
@@ -372,7 +366,7 @@ export function SeaWindow({
       y = (size.height / 2 - (slot.top + slot.height / 2)) * unit
       scale = (Math.min(slot.width, slot.height) / 2) * unit / RADIUS * 0.96
     }
-    scale *= 1 - charge.current * 0.08 + flash.current * 0.05 + Math.sin(state.clock.elapsedTime * 0.5) * 0.006
+    scale *= 1 + flash.current * 0.05 + Math.sin(state.clock.elapsedTime * 0.5) * 0.006
     const k = placed.current ? Math.min(1, delta * 2.2) : 1
     placed.current = true
     const b = base.current
@@ -387,12 +381,7 @@ export function SeaWindow({
   })
 
   return (
-    <group
-      ref={groupRef}
-      onPointerDown={(e) => { e.stopPropagation(); onChargeStart?.() }}
-      onPointerUp={(e) => { e.stopPropagation(); onChargeStop?.() }}
-      onPointerOut={(e) => { e.stopPropagation(); (onChargeCancel ?? onChargeStop)?.() }}
-    >
+    <group ref={groupRef}>
       <mesh>
         <sphereGeometry args={[RADIUS, 96, 96]} />
         <shaderMaterial ref={materialRef} args={[shaderArgs]} />

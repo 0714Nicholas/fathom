@@ -15,7 +15,6 @@ import { moonState } from '@/lib/weather/moon'
 import { makeCrystalIdentity } from '@/lib/identity/crystalSeed'
 import { useFathomDescent } from '@/hooks/useFathomDescent'
 import { useFathomMemory } from '@/hooks/useFathomMemory'
-import { useAbyssalOverload } from '@/hooks/useAbyssalOverload'
 
 import { PORTS } from '@/lib/scene/ports'
 import { SONAR_CSS, SonarScope, bearingFromJapan, portsByBearing } from '@/components/SonarScope'
@@ -49,18 +48,24 @@ export type FathomMode = 'scheduled' | 'meditate' | 'focus' | 'sleep'
 const WORK_MS = 25 * 60 * 1000
 const BREAK_MS = 5 * 60 * 1000
 const FOCUS_MS = 90 * 60 * 1000
+const FOCUS_BREAK_MS = 15 * 60 * 1000
 const SLEEP_MS = 60 * 60 * 1000
 
 const CLOCK_PREF_KEY = 'fathom:show-clock'
 
+// ひとりで潜るときの、潜る長さと、そのあとの休憩の長さ。睡眠はそのまま眠れるように休憩を置かない
+function workMs(mode: FathomMode): number {
+  return mode === 'focus' ? FOCUS_MS : mode === 'sleep' ? SLEEP_MS : WORK_MS
+}
+function breakMs(mode: FathomMode): number {
+  return mode === 'focus' ? FOCUS_BREAK_MS : mode === 'sleep' ? 0 : BREAK_MS
+}
+
 function remainingSessionMs(mode: FathomMode, elapsedMs: number): number {
   if (mode === 'scheduled') return getScheduleState().remainingInPhase
-  if (mode === 'meditate') {
-    if (elapsedMs < WORK_MS) return WORK_MS - elapsedMs
-    return Math.max(0, WORK_MS + BREAK_MS - elapsedMs)
-  }
-  const total = mode === 'focus' ? FOCUS_MS : SLEEP_MS
-  return Math.max(0, total - elapsedMs)
+  const work = workMs(mode)
+  if (elapsedMs < work) return work - elapsedMs
+  return Math.max(0, work + breakMs(mode) - elapsedMs)
 }
 
 // 「あと 3時間12分」。1 分未満は切り上げる
@@ -138,7 +143,6 @@ const hudStyles = `
   }
   .hud-bottom-left { position: absolute; bottom: 40px; left: 32px; text-align: left; font-family: monospace; font-size: 10px; letter-spacing: 0.08em; color: rgba(255,255,255,0.5); pointer-events: auto; }
   .hud-top-right { position: absolute; top: 40px; right: 32px; pointer-events: auto; max-width: 300px; display: flex; flex-direction: column; align-items: flex-end; }
-  .hud-bottom-center { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); width: 100%; max-width: 460px; display: flex; flex-direction: column; align-items: center; pointer-events: auto; }
   .hud-bottom-right { position: absolute; bottom: 40px; right: 32px; display: flex; flex-direction: column; align-items: flex-end; pointer-events: auto; }
 
   /* 線とつまみの見た目は細いまま、指で触れる範囲だけ 44px に広げる */
@@ -281,13 +285,6 @@ const hudStyles = `
   .descend-beacon.in-flow.is-leaving { transform: translateY(8px); }
 
 
-  .breath-catcher { position: absolute; inset: 0; z-index: 45; touch-action: none; user-select: none; -webkit-user-select: none; }
-  .breath-guide {
-    position: absolute; top: 15%; left: 0; right: 0; text-align: center;
-    font-size: 16px; letter-spacing: 0.3em; color: rgba(143, 216, 255, 0.9);
-    pointer-events: none; transition: opacity 0.6s ease;
-  }
-
   /* 画面の中央に出す文章。横向きの短い画面では行間を詰めて、ロゴに触れないようにする */
   .surface-panel {
     position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%);
@@ -295,7 +292,6 @@ const hudStyles = `
   }
   .surface-panel.is-lower { top: 42%; }
   .surface-panel-text { font-size: 15px; line-height: 2.6; text-wrap: balance; }
-  .interval-hint { margin-bottom: 24px; }
 
   /* 毎日の潜航通知の設定 */
   .reminder { display: flex; flex-direction: column; align-items: center; gap: 2px; }
@@ -323,7 +319,6 @@ const hudStyles = `
     .landing-intro { font-size: 13px; }
     .hud-top-right { top: 60px; right: 16px; font-size: 8px; max-width: 70vw; }
     .hud-bottom-left { bottom: 130px; left: 16px; font-size: 8px; max-width: 45vw; }
-    .hud-bottom-center { bottom: 16px; padding: 0 16px; max-width: 100vw; width: 100%; }
     .hud-bottom-right { bottom: 130px; right: 16px; font-size: 8px; max-width: 45vw; }
     .hud-btn { padding: 4px; font-size: 9px; letter-spacing: 0.1em; }
     .hud-btn.hud-clock { padding: 0; font-size: 12px; }
@@ -375,10 +370,8 @@ const hudStyles = `
     .hud-top-right { top: 12px; right: 16px; }
     .hud-bottom-left { bottom: 14px; left: 16px; }
     .hud-bottom-right { bottom: 12px; right: 16px; }
-    .hud-bottom-center { bottom: 8px; }
     .surface-panel, .surface-panel.is-lower { top: 52%; }
     .surface-panel-text { font-size: 13px; line-height: 1.8; }
-    .interval-hint { margin-bottom: 2px; }
   }
 
 `
@@ -918,20 +911,6 @@ export function FathomApp() {
     : null
   const surfaceOutro = scheduledDiveFraction != null ? Math.max(0, Math.min(1, (scheduledDiveFraction - 0.96) / 0.04)) : 0
 
-  // 長押しは休憩中の深呼吸（4 秒吸って、離して吐く）
-  const { isCharging, chargeProgress, turbidity, startCharge, stopCharge } = useAbyssalOverload({
-    chargeTimeRequired: 4000,
-    onReleaseSuccess: () => {
-      setProgress(prev => Math.max(0, prev - 0.08))
-
-      audio.triggerOverloadSonar()
-      setResonancePulse(Date.now())
-      if (sendResonance) sendResonance(1.0)
-
-      audio.triggerIceBreak()
-    }
-  })
-
   const audio = useDeepSeaAudio({ 
     enabled: true, 
     progress, 
@@ -941,8 +920,8 @@ export function FathomApp() {
     clouds,
     temp: surfaceTemp,
     descent,
-    isCharging,
-    turbidity,
+    // 休憩が終わったあとも、次に潜るまでは同じ静かな水面のままにする（急ににぎやかにしない）
+    resting: hasDescended && (sessionPhase === 'interval' || (sessionPhase === 'completed' && fathomMode !== 'sleep')),
     focusMix: fathomMode === 'scheduled',
     diveFraction: scheduledDiveFraction,
     seaName: fathomMode === 'scheduled' ? schedule.port.name : (PORTS.find((p) => p.query === city)?.name ?? city),
@@ -1029,26 +1008,20 @@ export function FathomApp() {
           newPhase = 'interval'
           currentDepth = 1.0 - (1.0 - INITIAL_DEPTH) * (s.elapsedInPhase / SCHEDULED_BREAK_MS)
         }
-      } else if (fathomMode === 'meditate') {
-        if (driftElapsedRef.current < WORK_MS) {
-          newPhase = 'diving'
-          currentDepth = INITIAL_DEPTH + (1.0 - INITIAL_DEPTH) * (driftElapsedRef.current / WORK_MS)
-        } else if (driftElapsedRef.current < WORK_MS + BREAK_MS) {
-          newPhase = 'interval'
-          const breakRatio = (driftElapsedRef.current - WORK_MS) / BREAK_MS
-          currentDepth = 1.0 - (1.0 - INITIAL_DEPTH) * breakRatio 
-        } else {
-          newPhase = 'completed'
-          currentDepth = INITIAL_DEPTH
-        }
       } else {
-        const DURATION = fathomMode === 'focus' ? FOCUS_MS : SLEEP_MS
-        if (driftElapsedRef.current < DURATION) {
+        const work = workMs(fathomMode)
+        const rest = breakMs(fathomMode)
+        const elapsed = driftElapsedRef.current
+        if (elapsed < work) {
           newPhase = 'diving'
-          currentDepth = INITIAL_DEPTH + (1.0 - INITIAL_DEPTH) * (driftElapsedRef.current / DURATION)
+          currentDepth = INITIAL_DEPTH + (1.0 - INITIAL_DEPTH) * (elapsed / work)
+        } else if (elapsed < work + rest) {
+          newPhase = 'interval'
+          currentDepth = 1.0 - (1.0 - INITIAL_DEPTH) * ((elapsed - work) / rest)
         } else {
           newPhase = 'completed'
-          currentDepth = 1.0
+          // 睡眠は深いところに留まり、ほかは水面に戻っている
+          currentDepth = rest > 0 ? INITIAL_DEPTH : 1.0
         }
       }
       setProgress(currentDepth)
@@ -1130,7 +1103,7 @@ export function FathomApp() {
     ? (hasDescended && sessionPhase !== 'interval' ? 'diving' : 'waiting')
     : (hasDescended ? 'solo' : 'landing')
 
-  const { latestHeatmapPulse, sendResonance, presenceByStatus } = useRealtimeLetters({
+  const { latestHeatmapPulse, presenceByStatus } = useRealtimeLetters({
     roomId: roomId ? roomChannelId(roomId) : ROOM_ID, selfId: selfId || 'loading', selfName: 'visitor', city: data?.city, depth: progress, descent,
     currentWeatherSnapshot: weatherSnapshot, preferredLang: null, onRemoteResonance: handleRemoteResonance,
     enableFirstSurfacing: false,
@@ -1172,9 +1145,7 @@ export function FathomApp() {
   // 端末が自分で進めるので、区切りが変わったときと、1 分ごとの合わせ直しだけで足りる
   const progressPhaseMs = sessionPhase === 'completed' ? 0
     : fathomMode === 'scheduled' ? (schedule.phase === 'diving' && !scheduledWaiting ? SCHEDULED_DIVE_MS : SCHEDULED_BREAK_MS)
-    : fathomMode === 'meditate' ? (sessionPhase === 'interval' ? BREAK_MS : WORK_MS)
-    : fathomMode === 'focus' ? FOCUS_MS
-    : SLEEP_MS
+    : sessionPhase === 'interval' ? breakMs(fathomMode) : workMs(fathomMode)
   useEffect(() => {
     if (!audio.running || progressPhaseMs <= 0) {
       setDiveProgress(null)
@@ -1225,19 +1196,6 @@ export function FathomApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDivingNow])
 
-  const canBreathe = hasDescended && settled && (sessionPhase === 'interval' || fathomMode === 'meditate' || fathomMode === 'sleep')
-
-  // 灯りの操作：休憩中などに長押ししたら深呼吸
-  const handleCrystalDown = useCallback(() => {
-    if (canBreathe) startCharge()
-  }, [canBreathe, startCharge])
-  const handleCrystalUp = useCallback(() => {
-    if (canBreathe) stopCharge()
-  }, [canBreathe, stopCharge])
-  const handleCrystalCancel = useCallback(() => {
-    if (isCharging) stopCharge()
-  }, [isCharging, stopCharge])
-
   // タブが裏にあるとき用の通知。定時潜航に参加している人にだけ、時刻の節目で出す
   const notifications = useDiveNotifications()
   const { notify } = notifications
@@ -1273,8 +1231,10 @@ export function FathomApp() {
     const prev = prevSessionPhaseRef.current
     prevSessionPhaseRef.current = sessionPhase
     if (fathomMode === 'scheduled' || prev === sessionPhase) return
-    if (sessionPhase === 'completed') void notify('潜航を終えました', '水面に戻って、ひと息ついて。')
-    else if (sessionPhase === 'interval') void notify('浮上しました', '5分休憩。息を整えて。')
+    if (sessionPhase === 'completed') void (fathomMode === 'sleep'
+      ? notify('潜航を終えました', '海は、このまま続いています。')
+      : notify('休憩の時間が終わりました', 'もう少し、このままでも。'))
+    else if (sessionPhase === 'interval') void notify('浮上しました', `${Math.round(breakMs(fathomMode) / 60_000)}分、何もしなくていい時間です。`)
   }, [fathomMode, notify, sessionPhase])
 
   // タブの名前に残り時間を出す（裏のタブからでも次の潜航が分かるように）
@@ -1378,11 +1338,6 @@ export function FathomApp() {
           diveTimeMs={diveTimeMs}     
           releaseCount={0} // UIから消したので使用しない
           sessionPhase={sessionPhase} 
-          isCharging={isCharging}       
-          turbidity={turbidity}         
-          onChargeStart={handleCrystalDown}
-          onChargeStop={handleCrystalUp}
-          onChargeCancel={handleCrystalCancel}
           tuningValue={tuningValue}
           isTuning={isTuning}
           companionCount={joinedScheduled ? (sessionPhase === 'interval' || scheduledWaiting ? waitersNow : diversNow) - 1 : 0}
@@ -1405,17 +1360,6 @@ export function FathomApp() {
       <div className="scene-vignette" />
 
       <EdgeResonanceOverlay ripples={ripples} />
-
-      {/* 休憩中は、灯りの上に浮上画面の文字が重なるので、ボタン以外ならどこを長押ししても深呼吸できるようにする */}
-      {hasDescended && settled && sessionPhase === 'interval' ? (
-        <div
-          className="breath-catcher"
-          onPointerDown={handleCrystalDown}
-          onPointerUp={handleCrystalUp}
-          onPointerLeave={handleCrystalCancel}
-          onPointerCancel={handleCrystalCancel}
-        />
-      ) : null}
 
       <div className="fathom-logo" style={{ opacity: beaconMounted ? 1 : Math.max(0.3, uiOpacity) }}>
         M I N A S O K O
@@ -1498,7 +1442,7 @@ export function FathomApp() {
         {hasDescended && settled && sessionPhase === 'interval' && fathomMode === 'scheduled' ? (
           <div className="surface-panel is-lower" style={{ opacity: 1, transition: 'opacity 3s ease' }}>
             <p className="font-mincho surface-panel-text" style={{ color: 'rgba(143,216,255,0.85)' }}>
-              {lastDiveCount > 1 ? `今回は ${lastDiveCount}人と潜りました。` : '今回は、貸し切りの海でした。'}<br/>水面で息を整えて。
+              {lastDiveCount > 1 ? `今回は ${lastDiveCount}人と潜りました。` : '今回は、貸し切りの海でした。'}<br/>しばらく、何もしなくていい時間です。
             </p>
             <div className="scheduled-clock" style={{ marginTop: 20 }}>
               次の潜航 {formatClockTime(schedule.diveStartsAt)} ・ あと {formatClock(schedule.remainingInPhase)}
@@ -1506,7 +1450,6 @@ export function FathomApp() {
             <div className="font-mincho" style={{ marginTop: 10, fontSize: 12, opacity: 0.6 }}>
               {schedule.port.label}
             </div>
-            {/* 文字の部分は灯りへの長押し（深呼吸）を邪魔しないよう素通しにし、ボタンだけ押せるようにする */}
             <div style={{ pointerEvents: 'auto', display: 'inline-block' }}>
               {lastDive ? <DiveShareActions info={lastDive} /> : null}
               <div style={{ marginTop: 12 }}>{notifyToggle}</div>
@@ -1514,16 +1457,10 @@ export function FathomApp() {
           </div>
         ) : null}
 
-        {isCharging ? (
-          <div className="breath-guide font-mincho">
-            {chargeProgress < 1 ? '吸って……' : '離して、ゆっくり吐く'}
-          </div>
-        ) : null}
-
         {hasDescended && settled && sessionPhase === 'interval' && fathomMode !== 'scheduled' ? (
           <div className="surface-panel" style={{ opacity: 1, transition: 'opacity 3s ease' }}>
             <p className="font-mincho surface-panel-text" style={{ color: 'rgba(143,216,255,0.85)' }}>
-              深く潜りすぎた思考を、一度水面へ。<br/>ゆっくりと光の中へ浮上します。
+              ゆっくりと、光の中へ浮上します。<br/>しばらく、何もしなくていい時間です。
             </p>
           </div>
         ) : null}
@@ -1532,9 +1469,9 @@ export function FathomApp() {
           <div className="surface-panel">
             <p className="font-mincho surface-panel-text" style={{ color: 'rgba(255,255,255,0.85)', marginBottom: 32 }}>
               {fathomMode === 'meditate' ? (
-                <>水面に到達しました。<br/>息を整え、次の深淵へ。</>
+                <>25分の潜航と休憩を終えました。<br/>もう少し、このままでも。</>
               ) : (
-                <>90分の潜航を終えました。<br/>深海で得た思考を、そっと持ち帰って。</>
+                <>90分の潜航と休憩を終えました。<br/>もう少し、このままでも。</>
               )}
             </p>
             <div style={{ pointerEvents: 'auto', display: 'inline-block' }}>
@@ -1548,22 +1485,25 @@ export function FathomApp() {
 
         {hasDescended && settled ? (
           <>
-            <div className={`hud-bottom-left ${visibilityClass(settled, 2)}`}>
-              <button
-                type="button"
-                className="hud-btn hud-clock"
-                onClick={toggleClock}
-                aria-pressed={showClock}
-              >
-                <span className="font-mincho">
-                  {!showClock
-                    ? '時間を見る'
-                    : sessionPhase === 'interval'
-                      ? `${fathomMode === 'scheduled' ? '次の潜航まで' : '休憩'} ${formatClock(remainingSessionMs(fathomMode, elapsedMs))}`
-                      : formatMinutesLeft(remainingSessionMs(fathomMode, elapsedMs))}
-                </span>
-              </button>
-            </div>
+            {/* 終わったあとは、残り時間を出さない */}
+            {sessionPhase !== 'completed' ? (
+              <div className={`hud-bottom-left ${visibilityClass(settled, 2)}`}>
+                <button
+                  type="button"
+                  className="hud-btn hud-clock"
+                  onClick={toggleClock}
+                  aria-pressed={showClock}
+                >
+                  <span className="font-mincho">
+                    {!showClock
+                      ? '時間を見る'
+                      : sessionPhase === 'interval'
+                        ? `${fathomMode === 'scheduled' ? '次の潜航まで' : '休憩'} ${formatClock(remainingSessionMs(fathomMode, elapsedMs))}`
+                        : formatMinutesLeft(remainingSessionMs(fathomMode, elapsedMs))}
+                  </span>
+                </button>
+              </div>
+            ) : null}
 
             <div className={`hud-top-right ${visibilityClass(settled, 3)}`} style={{ textAlign: 'right' }}>
               <SeaCaptionText place={currentPortLabel ? shortPlaceName(currentPortLabel) : (data?.city ?? '')} sea={seaCaption} align="right" />
@@ -1577,22 +1517,7 @@ export function FathomApp() {
               ) : null}
             </div>
 
-            {sessionPhase === 'interval' ? (
-              <div className={`hud-bottom-center ${visibilityClass(settled, 4)}`}>
-                <div style={{ opacity: 0.5, fontSize: 11, letterSpacing: '0.1em' }} className="font-mincho interval-hint">
-                  （ 減圧中：画面を長押しして、深呼吸を ）
-                </div>
-              </div>
-            ) : null}
-
-
             <div className={`hud-bottom-right ${visibilityClass(settled, 4)}`}>
-              {/* 休憩中は画面の中央に同じ案内が出る */}
-              {canBreathe && sessionPhase !== 'interval' ? (
-                <div className="font-mincho" style={{ opacity: 0.6, fontSize: '10px', letterSpacing: '0.12em', marginBottom: 12 }}>
-                  灯りを長押し：深呼吸
-                </div>
-              ) : null}
               {/* みんなの時計は止まらないので、定時潜航に一時停止は置かない。電話などで音が止まったときだけ再開を出す */}
               {!audio.running ? (
                 <button type="button" className="hud-btn landing-link" onClick={() => { beginDescent(); void audio.resume(); triggerResonance(0.18) }}>

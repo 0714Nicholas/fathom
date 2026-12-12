@@ -11,6 +11,9 @@ export const DEFAULT_MASTER_VOLUME = 0.8
 
 const LIMITER_TRIM = 0.82
 
+// 休憩中の音の深さ。波と風がはっきり聞こえる、水面のすぐ下
+const REST_DEPTH = 0.2
+
 const NOISE_LOOP_SEC = 23
 // 立体音では、長さの違うもう 1 本のループを重ねる（23 秒と 31 秒で、同じ重なりに戻るのは約 12 分後）
 const NOISE_LOOP_B_SEC = 31
@@ -137,8 +140,8 @@ export function useDeepSeaAudio(opts: {
   clouds?: number,
   temp?: number,
   descent: number,
-  isCharging?: boolean,
-  turbidity?: number,
+  /** 休憩中か。水面の近くの音にして、波をゆっくり不規則に寄せては返させる */
+  resting?: boolean,
   /** 集中ミックス（定時潜航）。急に注意を引く音を減らし、低音や揺れを控えめにする */
   focusMix?: boolean,
   /** 定時潜航中の進み具合 0..1（潜航中以外は null）。音の流れ（導入・静けさ・浮上）に使う */
@@ -154,13 +157,17 @@ export function useDeepSeaAudio(opts: {
   /** その海の太陽の高度（度）。夜は和音を暗く、低めにする */
   sunAltitude?: number
 }) {
-  const focusMix = Boolean(opts.focusMix)
+  const resting = Boolean(opts.resting)
+  // 休憩中は、生き物の音や低音も集中ミックスと同じく控えめにする
+  const focusMix = Boolean(opts.focusMix) || resting
+  // 休憩中は、画面の深さがまだ戻りきっていなくても、音は先に水面の近くまで上げる
+  const progress = resting ? Math.min(opts.progress, REST_DEPTH) : opts.progress
   const diveFraction = opts.diveFraction ?? null
   // 25 分の流れ：最初の 2 分は海面の天気がはっきり、最後の 1 分でゆっくり浮かび上がる
   const arcIntro = focusMix && diveFraction != null ? 1 - clamp01(diveFraction / 0.08) : 0
   const arcOutro = focusMix && diveFraction != null ? clamp01((diveFraction - 0.96) / 0.04) : 0
-  const progressRef = useRef(opts.progress)
-  progressRef.current = opts.progress
+  const progressRef = useRef(progress)
+  progressRef.current = progress
   const focusRef = useRef({ focusMix, diveFraction })
   focusRef.current = { focusMix, diveFraction }
   const creaturesRef = useRef(opts.creatures ?? true)
@@ -207,6 +214,8 @@ export function useDeepSeaAudio(opts: {
 
   const subDroneGainRef = useRef<GainNode | null>(null)
   const breathGainRef = useRef<GainNode | null>(null)
+  const breathLfoRef = useRef<OscillatorNode | null>(null)
+  const swellGainRef = useRef<GainNode | null>(null)
   const surfaceCueArmedRef = useRef(true)
 
   // 海面の天気レイヤー（深く潜るほど遠く、こもっていく）
@@ -329,6 +338,18 @@ export function useDeepSeaAudio(opts: {
     breathLFO.connect(breathGain)
     breathGain.connect(noiseGain.gain) 
     breathLFO.start()
+    breathLfoRef.current = breathLFO
+
+    // 休憩中だけ重ねる、もう一つの遅いうねり。周期の違う 2 つが重なるので、寄せ方が毎回少し変わる
+    const swellLFO = ctx.createOscillator()
+    swellLFO.type = 'sine'
+    swellLFO.frequency.value = 0.063
+    const swellGain = ctx.createGain()
+    swellGain.gain.value = 0
+    swellGainRef.current = swellGain
+    swellLFO.connect(swellGain)
+    swellGain.connect(noiseGain.gain)
+    swellLFO.start()
 
     noiseSrc.connect(noiseFilter)
     noiseFilter.connect(noiseGain)
@@ -565,38 +586,30 @@ export function useDeepSeaAudio(opts: {
     }
   }, [])
 
-  // --- Depth, Charging, and Turbidity ---
+  // --- 深さと、休憩中の波 ---
   useEffect(() => {
     if (!ctxRef.current || !pinkNoiseFilterRef.current || !subDroneGainRef.current) return
     const ctx = ctxRef.current
     const now = ctx.currentTime
-    
-    // 濁度（Turbidity）が高い時、フィルターが開いて耳障りな高音ノイズが混ざる
+
     // 海面が荒れている（風が強い）ほど、浅いところの海鳴りも明るく大きくなる
-    const currentTurbidity = opts.turbidity || 0
-    const surfaceRough = knobs.wind * (1 - opts.progress)
+    const surfaceRough = knobs.wind * (1 - progress)
     // 浮上の 1 分前から、海鳴りが少しずつ明るくなる（光の方へ戻っていく）
-    const targetFreq = currentTurbidity > 0
-      ? 3000 + (currentTurbidity * 5000)
-      : 100 + (1 - opts.progress) * 800 + surfaceRough * 500 + arcOutro * 700
-    pinkNoiseFilterRef.current.frequency.setTargetAtTime(targetFreq, now, arcOutro > 0 ? 4.0 : 1.0)
+    const targetFreq = 100 + (1 - progress) * 800 + surfaceRough * 500 + arcOutro * 700
+    // 休憩に入るときは、深いところの静けさから急に明るくならないよう、ゆっくり開く
+    pinkNoiseFilterRef.current.frequency.setTargetAtTime(targetFreq, now, arcOutro > 0 || resting ? 4.0 : 1.0)
+    pinkNoiseGainRef.current?.gain.setTargetAtTime(0.35 + surfaceRough * 0.2, now, resting ? 4.0 : 1.0)
 
-    // 濁っている時は、海鳴りの音量自体も少し暴れさせる
-    if (pinkNoiseGainRef.current) {
-      const baseGain = 0.35 + (currentTurbidity * 0.3) + surfaceRough * 0.2
-      pinkNoiseGainRef.current.gain.setTargetAtTime(baseGain, now, 1.0)
-    }
+    // 海鳴りの満ち引き。集中ミックスでは小さくして、変化の少ない音にする。
+    // 休憩中は約 11 秒と約 16 秒の波を重ねる。呼吸の合図にはせず、ただ寄せて返すだけにする
+    breathLfoRef.current?.frequency.setTargetAtTime(resting ? 0.09 : 0.14, now, 4.0)
+    breathGainRef.current?.gain.setTargetAtTime(resting ? 0.12 : focusMix ? 0.05 : 0.15, now, resting ? 4.0 : 2.0)
+    swellGainRef.current?.gain.setTargetAtTime(resting ? 0.09 : 0, now, 4.0)
 
-    // 集中ミックスでは「呼吸」の揺れを小さくして、変化の少ない音にする
-    breathGainRef.current?.gain.setTargetAtTime(focusMix ? 0.05 : 0.15, now, 2.0)
-
-    // チャージ中はサブベース（ドローン）が強烈にうなりを上げる
     // 集中ミックスでは深くなっても低音は控えめ（ヘッドホンで 25 分聴いても疲れないように）
-    const baseSub = focusMix ? Math.min(0.12, opts.progress * 0.15) : opts.progress * 0.4
-    const chargeSub = opts.isCharging ? 0.8 : 0.0
-    // 手を離したらドローンは素早く引く（解放音と重なって音割れしないように）
-    subDroneGainRef.current.gain.setTargetAtTime(baseSub + chargeSub, now, opts.isCharging ? 0.5 : 0.12)
-  }, [opts.progress, opts.isCharging, opts.turbidity, knobs.wind, focusMix, arcOutro, graphId])
+    const baseSub = focusMix ? Math.min(0.12, progress * 0.15) : progress * 0.4
+    subDroneGainRef.current.gain.setTargetAtTime(baseSub, now, resting ? 2.0 : 0.12)
+  }, [progress, knobs.wind, focusMix, resting, arcOutro, graphId])
 
   // --- Descent ---
   useEffect(() => {
@@ -606,11 +619,11 @@ export function useDeepSeaAudio(opts: {
     
     if (opts.descent > 0 && opts.descent < 1) {
       descentGainRef.current.gain.setTargetAtTime(0.5, now, 0.5)
-      descentFilterRef.current.frequency.setTargetAtTime(800 - opts.progress * 400, now, 0.5)
+      descentFilterRef.current.frequency.setTargetAtTime(800 - progress * 400, now, 0.5)
     } else {
       descentGainRef.current.gain.setTargetAtTime(0.0, now, 1.0)
     }
-  }, [opts.descent, opts.progress, graphId])
+  }, [opts.descent, progress, graphId])
 
   // --- Surface Weather: 定常的なつまみ（天気と深度が変わったときだけ動かす） ---
   useEffect(() => {
@@ -618,7 +631,7 @@ export function useDeepSeaAudio(opts: {
     if (!running || !ctx || !weatherFilterRef.current || !weatherDepthGainRef.current) return
     const now = ctx.currentTime
     const { wind, rain, snow, overcast, cold } = knobs
-    const depth = clamp01(opts.progress)
+    const depth = clamp01(progress)
 
     // 快晴は開けて明るく、曇天・雪はこもる。深く潜るほどさらにこもる
     const surfaceCutoff = (9000 - overcast * 6000) * (1 - snow * 0.5)
@@ -647,7 +660,7 @@ export function useDeepSeaAudio(opts: {
     for (const { panner, x, z } of surfacePannersRef.current) {
       placeAt(panner, { x, y: surfaceY, z }, now, arcOutro > 0 ? 4.0 : 2.0)
     }
-  }, [running, knobs, opts.progress, opts.sunAltitude, focusMix, arcIntro, arcOutro, graphId])
+  }, [running, knobs, progress, opts.sunAltitude, focusMix, arcIntro, arcOutro, graphId])
 
   // --- 海の和音の流れ：90〜150 秒ごとに次の和音へ。前の和音は消え、新しい和音が立ち上がる（音程は滑らせない） ---
   const seaName = opts.seaName || 'sea'
@@ -1058,7 +1071,7 @@ export function useDeepSeaAudio(opts: {
     
     const baseFreq = 120 + (Math.abs(hash) % 250)
     const panValue = ((Math.abs(hash * 31) % 100) / 50) - 1.0
-    const depthDiff = peerDepth - opts.progress
+    const depthDiff = peerDepth - progress
     let panner: AudioNode
     if (spatialActiveRef.current) {
       // 立体音：ほかの人は遠くにいる。左右は今までと同じ（画面の波紋と合わせる）、自分より深い人は下、浅い人は上から聞こえる
@@ -1106,119 +1119,7 @@ export function useDeepSeaAudio(opts: {
     osc.stop(ctx.currentTime + 3.0)
 
     return panValue
-  }, [opts.progress])
-
-  // 🚨 新規追加: 長押し解放時の巨大ソナー音
-  const triggerOverloadSonar = useCallback(() => {
-    if (!ctxRef.current || !masterGainRef.current || !reverbRef.current) return
-    const ctx = ctxRef.current
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    
-    osc.type = 'sine'
-    osc.frequency.setValueAtTime(150, ctx.currentTime)
-    osc.frequency.exponentialRampToValueAtTime(40, ctx.currentTime + 2.0)
-    
-    gain.gain.setValueAtTime(0, ctx.currentTime)
-    gain.gain.linearRampToValueAtTime(0.4, ctx.currentTime + 0.05) // 強烈なアタック（破氷音と重なるので控えめに）
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 4.0) // 長い余韻
-
-    osc.connect(gain).connect(masterGainRef.current)
-    gain.connect(reverbRef.current)
-
-    osc.start()
-    osc.stop(ctx.currentTime + 4.5)
-  }, [])
-
-
-  // 🚨 絶対零度の「破氷音」と、クリアな残響
-  // 以前は別の AudioContext で鳴らしていたため、音量スライダーもリミッターも効かずに音割れしていた
-  const triggerIceBreak = useCallback(() => {
-    if (!ctxRef.current || !masterGainRef.current) return
-    const ctx = ctxRef.current
-    const now = ctx.currentTime
-
-    const out = ctx.createGain()
-    out.gain.setValueAtTime(1.0, now)
-    out.gain.setTargetAtTime(0.0001, now + 8.0, 2.0)
-    out.connect(masterGainRef.current)
-
-    // 1. 氷が割れる瞬間の鋭い高周波（ピキィィン！）
-    const oscHigh = ctx.createOscillator()
-    const oscHighGain = ctx.createGain()
-    oscHigh.type = 'triangle'
-    oscHigh.frequency.setValueAtTime(3000, now)
-    oscHigh.frequency.exponentialRampToValueAtTime(800, now + 0.5)
-    oscHighGain.gain.setValueAtTime(0, now)
-    oscHighGain.gain.linearRampToValueAtTime(0.18, now + 0.004) // いきなり立ち上げるとプチッと鳴る
-    oscHighGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5)
-    oscHigh.connect(oscHighGain).connect(out)
-    oscHigh.start(now)
-    oscHigh.stop(now + 1.0)
-
-    // 2. 空間に広がる深いサブベース（重圧の解放）
-    const oscLow = ctx.createOscillator()
-    const oscLowGain = ctx.createGain()
-    oscLow.type = 'sine'
-    oscLow.frequency.setValueAtTime(100, now)
-    oscLow.frequency.exponentialRampToValueAtTime(20, now + 2.0)
-    oscLowGain.gain.setValueAtTime(0, now)
-    oscLowGain.gain.linearRampToValueAtTime(0.35, now + 0.01)
-    oscLowGain.gain.setTargetAtTime(0.0001, now + 1.0, 0.5)
-    oscLow.connect(oscLowGain).connect(out)
-    oscLow.start(now)
-    oscLow.stop(now + 3.0)
-
-    // 3. 霜が晴れ、クリアな視界が広がる環境音（静かなホワイトノイズの波）
-    const buffer = ctx.createBuffer(1, ctx.sampleRate * 2.0, ctx.sampleRate)
-    const data = buffer.getChannelData(0)
-    for (let i = 0; i < data.length; i++) {
-      data[i] = Math.random() * 2 - 1
-    }
-    const noise = ctx.createBufferSource()
-    noise.buffer = buffer
-
-    const noiseFilter = ctx.createBiquadFilter()
-    noiseFilter.type = 'bandpass'
-    noiseFilter.frequency.setValueAtTime(2000, now)
-    noiseFilter.frequency.linearRampToValueAtTime(500, now + 3.0)
-
-    const noiseGain = ctx.createGain()
-    noiseGain.gain.setValueAtTime(0, now)
-    noiseGain.gain.linearRampToValueAtTime(0.2, now + 0.01)
-    noiseGain.gain.setTargetAtTime(0.0001, now + 3.0, 0.8)
-
-    // 透明感のある、氷窟のようなロングリバーブ
-    const delay = ctx.createDelay()
-    delay.delayTime.value = 0.3 // 早めの反射で氷の硬さを表現
-    const feedback = ctx.createGain()
-    feedback.gain.value = 0.8 // 約7〜8秒の残響
-    const dampFilter = ctx.createBiquadFilter()
-    dampFilter.type = 'highpass' // 高音を残してクリアな響きに
-    dampFilter.frequency.value = 800
-    delay.connect(feedback)
-    feedback.connect(dampFilter)
-    dampFilter.connect(delay)
-
-    const echoGain = ctx.createGain()
-    echoGain.gain.value = 0.35
-    delay.connect(echoGain).connect(out)
-
-    noise.connect(noiseFilter)
-    noiseFilter.connect(noiseGain)
-    noiseGain.connect(out)
-    noiseGain.connect(delay)
-    noise.start(now)
-
-    // フィードバックの輪は自然には外れないので、余韻が消えたら切り離す
-    window.setTimeout(() => {
-      delay.disconnect()
-      feedback.disconnect()
-      dampFilter.disconnect()
-      echoGain.disconnect()
-      out.disconnect()
-    }, 20000)
-  }, [])
+  }, [progress])
 
   return {
     running,
@@ -1230,7 +1131,5 @@ export function useDeepSeaAudio(opts: {
     triggerSurfacing,
     triggerSubmerge,
     triggerSpatialResonance,
-    triggerOverloadSonar, // 追加
-    triggerIceBreak
   }
 }
