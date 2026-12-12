@@ -3,7 +3,7 @@ import { PORTS } from '@/lib/scene/ports'
 import { isValidFathomCoordinate } from '@/lib/identity/coordinates'
 import { getServerSupabase } from '@/lib/supabase/server'
 
-const MODES = new Set(['scheduled', 'meditate', 'focus', 'sleep'])
+const MODES = new Set(['scheduled', 'first', 'meditate', 'focus', 'sleep'])
 const PORT_NAMES = new Set(PORTS.map((p) => p.name))
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_DURATION_MS = 3 * 60 * 60 * 1000
@@ -51,6 +51,11 @@ export async function POST(req: NextRequest) {
   // source 列を追加する SQL がまだのときも、潜航の記録そのものは失わない
   if (error && source === 'push' && (error.code === 'PGRST204' || error.code === '42703')) {
     ;({ error } = await supabase.from('dive_logs').insert(row))
+  }
+
+  // 「まず10分」を受け入れる SQL がまだのときは、長さが同じ瞑想として残す（23514：mode の制約に合わない）
+  if (error && mode === 'first' && error.code === '23514') {
+    ;({ error } = await supabase.from('dive_logs').insert({ ...row, mode: 'meditate' }))
   }
 
   // 同じ id の二重送信は成功扱いでよい

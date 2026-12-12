@@ -1028,6 +1028,28 @@ export function useDeepSeaAudio(opts: {
     window.setTimeout(() => { bowlOut.disconnect(); send.disconnect() }, (end - now + 1) * 1000)
   }, [])
 
+  // 「まず10分」の合図：潜ったまま、遠くで鉢がひとつだけ鳴る。驚かせず、聞き流してもいい大きさにする
+  const triggerGentleCue = useCallback(() => {
+    const ctx = ctxRef.current
+    const master = masterGainRef.current
+    const reverb = reverbRef.current
+    if (!ctx || !master || !reverb) return
+    const now = ctx.currentTime
+    const out = ctx.createGain()
+    if (spatialActiveRef.current) out.connect(createSpacePanner(ctx, { x: 0, y: 1, z: -2.5 })).connect(master)
+    else out.connect(master)
+    const send = ctx.createGain()
+    send.gain.value = 0.6
+    out.connect(send).connect(reverb)
+    // 低すぎるとスマホのスピーカーでは聞こえないので、主音の 3 倍の高さにする
+    const end = ringBowl(ctx, out, now + 0.1, tonicHzRef.current * 3, [
+      [1, 0.05, 8.0],
+      [2.76, 0.022, 4.5],
+      [5.4, 0.005, 2.2],
+    ])
+    window.setTimeout(() => { out.disconnect(); send.disconnect() }, (end - now + 1) * 1000)
+  }, [])
+
   // 潜る合図：水に入る「とぷん」。明るい水の音が頭の上で閉じ、こもった低い鉢の音が下へ沈んでいく
   const triggerSubmerge = useCallback(() => {
     const ctx = ctxRef.current
@@ -1130,6 +1152,7 @@ export function useDeepSeaAudio(opts: {
     applySpatial,
     triggerSurfacing,
     triggerSubmerge,
+    triggerGentleCue,
     triggerSpatialResonance,
   }
 }
