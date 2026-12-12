@@ -9,6 +9,8 @@ type DiveLogContext = {
   slotStart: number | null
   // 'push' = 毎日の潜航通知から開いた
   source?: 'push' | null
+  // 途中で閉じても「潜り終えた」と数えてよいところまで来たか（まず10分）
+  reachedGoal?: boolean
 }
 
 type OpenDive = DiveLogContext & { id: string, startedAt: number }
@@ -67,7 +69,7 @@ export function useDiveLog(active: boolean, context: DiveLogContext) {
   useEffect(() => {
     const onPageHide = () => {
       if (!openRef.current) return
-      send(openRef.current, false)
+      send(openRef.current, Boolean(contextRef.current.reachedGoal))
       openRef.current = null
     }
     window.addEventListener('pagehide', onPageHide)

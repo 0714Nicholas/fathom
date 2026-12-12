@@ -43,8 +43,10 @@ const ROOM_ID = process.env.NEXT_PUBLIC_FATHOM_ROOM ?? 'global'
 const DIAL_PORTS = portsByBearing(PORTS)
 
 // scheduled = 定時潜航（メイン）、それ以外はソロ潜航
-export type FathomMode = 'scheduled' | 'meditate' | 'focus' | 'sleep'
+export type FathomMode = 'scheduled' | 'first' | 'meditate' | 'focus' | 'sleep'
 
+// 「まず10分」：10 分で小さな合図が鳴る。終えてもいいし、何もしなければ 25 分まで続く
+const FIRST_MS = 10 * 60 * 1000
 const WORK_MS = 25 * 60 * 1000
 const BREAK_MS = 5 * 60 * 1000
 const FOCUS_MS = 90 * 60 * 1000
@@ -63,6 +65,7 @@ function breakMs(mode: FathomMode): number {
 
 function remainingSessionMs(mode: FathomMode, elapsedMs: number): number {
   if (mode === 'scheduled') return getScheduleState().remainingInPhase
+  if (mode === 'first' && elapsedMs < FIRST_MS) return FIRST_MS - elapsedMs
   const work = workMs(mode)
   if (elapsedMs < work) return work - elapsedMs
   return Math.max(0, work + breakMs(mode) - elapsedMs)
@@ -285,6 +288,16 @@ const hudStyles = `
   .descend-beacon.in-flow.is-leaving { transform: translateY(8px); }
 
 
+  /* ひとりで潜るときの、長さの選択。4 つが 1 行に収まるようにする */
+  .mode-selector { width: 100%; margin-bottom: var(--landing-gap-m); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .mode-chips { display: flex; justify-content: center; gap: 8px; }
+  .mode-chip { padding: 8px 12px; font-size: 13px; letter-spacing: 0.04em; }
+  .mode-note { font-size: 11px; line-height: 1.6; color: rgba(255, 255, 255, 0.68); text-align: center; }
+  @media (max-width: 560px) {
+    .mode-chips { gap: 6px; }
+    .mode-chip { padding: 8px 9px; font-size: 12px; letter-spacing: 0.02em; }
+  }
+
   /* 画面の中央に出す文章。横向きの短い画面では行間を詰めて、ロゴに触れないようにする */
   .surface-panel {
     position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%);
@@ -416,37 +429,40 @@ function visibilityClass(settled: boolean, stagger?: 1 | 2 | 3 | 4 | 5 | 6): str
 }
 
 function ModeSelector({ current, onSelect }: { current: FathomMode, onSelect: (m: FathomMode) => void }) {
-  const modes: { value: FathomMode; label: string }[] = [
-    { value: 'meditate', label: '瞑想 25分' },
-    { value: 'focus', label: '集中 90分' },
-    { value: 'sleep', label: '睡眠 60分' },
+  const modes: { value: FathomMode; label: string; note: string }[] = [
+    { value: 'first', label: 'まず10分', note: '10分で小さな合図。終えても、続けても。' },
+    { value: 'meditate', label: '瞑想 25分', note: '25分潜って、5分休む。' },
+    { value: 'focus', label: '集中 90分', note: '90分潜って、15分休む。' },
+    { value: 'sleep', label: '睡眠 60分', note: '60分かけて沈む。音は、そのあとも続きます。' },
   ]
   return (
-    <div style={{ display: 'flex', gap: 'var(--landing-gap-xs)', marginBottom: 'var(--landing-gap-m)', flexWrap: 'wrap', justifyContent: 'center', width: '100%', maxWidth: '400px' }}>
-      {modes.map((m) => {
-        const isActive = current === m.value
-        return (
-          <button
-            key={m.value}
-            type="button"
-            onClick={() => onSelect(m.value)}
-            style={{
-              padding: '8px 20px',
-              borderRadius: '24px',
-              border: `1px solid ${isActive ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.15)'}`,
-              background: isActive ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.3)',
-              color: isActive ? '#fff' : 'rgba(255,255,255,0.5)',
-              transition: 'all 0.3s ease',
-              letterSpacing: '0.1em',
-              fontSize: '13px',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {m.label}
-          </button>
-        )
-      })}
+    <div className="mode-selector">
+      <div className="mode-chips">
+        {modes.map((m) => {
+          const isActive = current === m.value
+          return (
+            <button
+              key={m.value}
+              type="button"
+              className="mode-chip"
+              aria-pressed={isActive}
+              onClick={() => onSelect(m.value)}
+              style={{
+                borderRadius: '24px',
+                border: `1px solid ${isActive ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.15)'}`,
+                background: isActive ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.3)',
+                color: isActive ? '#fff' : 'rgba(255,255,255,0.5)',
+                transition: 'all 0.3s ease',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {m.label}
+            </button>
+          )
+        })}
+      </div>
+      <div className="mode-note font-mincho">{modes.find((m) => m.value === current)?.note}</div>
     </div>
   )
 }
@@ -564,7 +580,7 @@ function ScheduledDiveStage({ schedule, sea, windowSlotRef, othersDiving, others
         </div>
         {inviteNote ? <div className="invite-note font-mincho" role="status">{inviteNote}</div> : null}
         <button type="button" className="hud-btn landing-link" onClick={onSolo} disabled={isLeaving}>
-          <span className="font-mincho">ひとりで潜る（瞑想・睡眠・90分集中）</span>
+          <span className="font-mincho">ひとりで潜る（まず10分・瞑想・集中・睡眠）</span>
         </button>
       </div>
     </div>
@@ -572,7 +588,7 @@ function ScheduledDiveStage({ schedule, sea, windowSlotRef, othersDiving, others
 }
 
 function BeaconTuningStage({ onDescend, onOpenRestore, onBack, isLeaving, targetCity, isLoading, onSearch, onTuningChange, onCitySnap, windowSlotRef }: any) {
-  const [mode, setMode] = useState<FathomMode>('focus')
+  const [mode, setMode] = useState<FathomMode>('first')
   const [dialValue, setDialValue] = useState(50)
   const [isDragging, setIsDragging] = useState(false)
   
@@ -722,6 +738,7 @@ function BeaconTuningStage({ onDescend, onOpenRestore, onBack, isLeaving, target
 
 const MODE_LABELS: Record<FathomMode, string> = {
   scheduled: '定時潜航',
+  first: 'ひとり潜航',
   meditate: '瞑想',
   focus: '集中',
   sleep: '睡眠',
@@ -787,6 +804,7 @@ export function FathomApp() {
   
   const [sessionPhase, setSessionPhase] = useState<'diving' | 'interval' | 'completed'>('diving')
   const sessionPhaseRef = useRef<'diving' | 'interval' | 'completed'>('diving')
+  const endedEarlyRef = useRef(false)
   
   const [resonancePulse, setResonancePulse] = useState(0)
   const [resonanceEnergy, setResonanceEnergy] = useState(0.14)
@@ -922,7 +940,7 @@ export function FathomApp() {
     descent,
     // 休憩が終わったあとも、次に潜るまでは同じ静かな水面のままにする（急ににぎやかにしない）
     resting: hasDescended && (sessionPhase === 'interval' || (sessionPhase === 'completed' && fathomMode !== 'sleep')),
-    focusMix: fathomMode === 'scheduled',
+    focusMix: fathomMode === 'scheduled' || fathomMode === 'first',
     diveFraction: scheduledDiveFraction,
     seaName: fathomMode === 'scheduled' ? schedule.port.name : (PORTS.find((p) => p.query === city)?.name ?? city),
     harmonyEpoch: fathomMode === 'scheduled' ? schedule.diveStartsAt : soloStartedAt,
@@ -993,6 +1011,8 @@ export function FathomApp() {
       const now = Date.now()
       const delta = now - lastTick
       lastTick = now
+      // 「まず10分」を途中で終えたあとは、潜った時間をそこで止めて、水面に留まる
+      if (endedEarlyRef.current) return
       driftElapsedRef.current += delta
 
       let newPhase: 'diving' | 'interval' | 'completed' = 'diving'
@@ -1072,7 +1092,28 @@ export function FathomApp() {
     }
   }, [sessionPhase, triggerResonance, fathomMode, startDiveMoment, startSurfaceMoment])
 
+  // 「まず10分」：10 分たったら小さな合図を一度だけ鳴らす。続けるかどうかは聞かない
+  const passedFirst = fathomMode === 'first' && elapsedMs >= FIRST_MS
+  const { triggerGentleCue } = audio
+  const cuedRef = useRef(false)
+  useEffect(() => {
+    if (!passedFirst) { cuedRef.current = false; return }
+    if (cuedRef.current || sessionPhase !== 'diving') return
+    cuedRef.current = true
+    triggerGentleCue()
+    triggerResonance(0.2)
+  }, [passedFirst, sessionPhase, triggerGentleCue, triggerResonance])
+
+  // 10 分を過ぎていれば、途中でも「潜り終えた」ことにして水面へ上がる
+  const surfaceEarly = useCallback(() => {
+    endedEarlyRef.current = true
+    sessionPhaseRef.current = 'completed'
+    setSessionPhase('completed')
+    setProgress(0.18)
+  }, [])
+
   const handleDiveAgain = useCallback(() => {
+    endedEarlyRef.current = false
     setSoloStartedAt(Date.now())
     driftElapsedRef.current = 0
     sessionPhaseRef.current = 'diving'
@@ -1134,6 +1175,7 @@ export function FathomApp() {
   const nowPlayingAlbum = sessionPhase === 'interval' || scheduledWaiting
     ? '水面で休憩'
     : fathomMode === 'scheduled' ? 'みんなで潜る　25分'
+    : fathomMode === 'first' ? (passedFirst ? '10分を過ぎて、そのまま' : 'まず10分')
     : fathomMode === 'meditate' ? '瞑想　25分'
     : fathomMode === 'focus' ? '集中　90分'
     : '睡眠　60分'
@@ -1145,7 +1187,9 @@ export function FathomApp() {
   // 端末が自分で進めるので、区切りが変わったときと、1 分ごとの合わせ直しだけで足りる
   const progressPhaseMs = sessionPhase === 'completed' ? 0
     : fathomMode === 'scheduled' ? (schedule.phase === 'diving' && !scheduledWaiting ? SCHEDULED_DIVE_MS : SCHEDULED_BREAK_MS)
-    : sessionPhase === 'interval' ? breakMs(fathomMode) : workMs(fathomMode)
+    : sessionPhase === 'interval' ? breakMs(fathomMode)
+    : fathomMode === 'first' && !passedFirst ? FIRST_MS
+    : workMs(fathomMode)
   useEffect(() => {
     if (!audio.running || progressPhaseMs <= 0) {
       setDiveProgress(null)
@@ -1163,6 +1207,8 @@ export function FathomApp() {
     port: currentPortName,
     slotStart: fathomMode === 'scheduled' ? schedule.diveStartsAt : null,
     source: openedFromPush ? 'push' : null,
+    // 10 分を過ぎていれば、そのままページを閉じても「潜り終えた」と数える
+    reachedGoal: passedFirst,
   })
 
   // 潜航カード用に、潜り始めた時点の情報を覚えておき、浮上した時点で確定させる
@@ -1231,6 +1277,8 @@ export function FathomApp() {
     const prev = prevSessionPhaseRef.current
     prevSessionPhaseRef.current = sessionPhase
     if (fathomMode === 'scheduled' || prev === sessionPhase) return
+    // 自分で浮上したときは、画面を見ているので知らせない
+    if (endedEarlyRef.current) return
     if (sessionPhase === 'completed') void (fathomMode === 'sleep'
       ? notify('潜航を終えました', '海は、このまま続いています。')
       : notify('休憩の時間が終わりました', 'もう少し、このままでも。'))
@@ -1246,7 +1294,9 @@ export function FathomApp() {
       const waiting = scheduledWaiting || sessionPhase === 'interval'
       prefix = `(${formatClock(schedule.remainingInPhase)}) ${waiting ? '次の潜航' : '潜航中'}`
     } else if (hasDescended && settled && sessionPhase !== 'completed') {
-      prefix = `(${formatClock(remainingSessionMs(fathomMode, elapsedMs))})`
+      prefix = passedFirst && sessionPhase === 'diving'
+        ? `${Math.floor(elapsedMs / 60_000)}分`
+        : `(${formatClock(remainingSessionMs(fathomMode, elapsedMs))})`
     }
     document.title = prefix ? `${prefix} · ${SITE_NAME}` : defaultTitleRef.current
   })
@@ -1468,7 +1518,9 @@ export function FathomApp() {
         {hasDescended && settled && sessionPhase === 'completed' && fathomMode !== 'sleep' ? (
           <div className="surface-panel">
             <p className="font-mincho surface-panel-text" style={{ color: 'rgba(255,255,255,0.85)', marginBottom: 32 }}>
-              {fathomMode === 'meditate' ? (
+              {endedEarlyRef.current ? (
+                <>{lastDive?.minutes ?? Math.floor(elapsedMs / 60_000)}分、潜りました。<br/>もう少し、このままでも。</>
+              ) : fathomMode !== 'focus' ? (
                 <>25分の潜航と休憩を終えました。<br/>もう少し、このままでも。</>
               ) : (
                 <>90分の潜航と休憩を終えました。<br/>もう少し、このままでも。</>
@@ -1499,7 +1551,9 @@ export function FathomApp() {
                       ? '時間を見る'
                       : sessionPhase === 'interval'
                         ? `${fathomMode === 'scheduled' ? '次の潜航まで' : '休憩'} ${formatClock(remainingSessionMs(fathomMode, elapsedMs))}`
-                        : formatMinutesLeft(remainingSessionMs(fathomMode, elapsedMs))}
+                        : passedFirst
+                          ? `${Math.floor(elapsedMs / 60_000)}分 潜っています`
+                          : formatMinutesLeft(remainingSessionMs(fathomMode, elapsedMs))}
                   </span>
                 </button>
               </div>
@@ -1529,7 +1583,7 @@ export function FathomApp() {
                   <span className="font-mincho">一時停止</span>
                 </button>
               ) : null}
-              <button type="button" className="hud-btn landing-link-quiet" onClick={leaveDive}>
+              <button type="button" className="hud-btn landing-link-quiet" onClick={passedFirst && sessionPhase === 'diving' ? surfaceEarly : leaveDive}>
                 <span className="font-mincho">{sessionPhase === 'diving' ? '浮上する' : '終わる'}</span>
               </button>
             </div>
