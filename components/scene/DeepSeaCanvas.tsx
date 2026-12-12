@@ -24,11 +24,6 @@ export interface DeepSeaCanvasProps {
   resonancePulse?: number
   resonanceEnergy?: number
   heatmapPulse?: any
-  isCharging?: boolean
-  turbidity?: number
-  onChargeStart?: () => void
-  onChargeStop?: () => void
-  onChargeCancel?: () => void
   tuningValue?: number
   isTuning?: boolean
   /** 一緒に潜っている（または水面で待っている）自分以外の人数 */
