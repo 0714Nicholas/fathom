@@ -606,8 +606,8 @@ export function useDeepSeaAudio(opts: {
     breathGainRef.current?.gain.setTargetAtTime(resting ? 0.12 : focusMix ? 0.05 : 0.15, now, resting ? 4.0 : 2.0)
     swellGainRef.current?.gain.setTargetAtTime(resting ? 0.09 : 0, now, 4.0)
 
-    // 集中ミックスでは深くなっても低音は控えめ（ヘッドホンで 25 分聴いても疲れないように）
-    const baseSub = focusMix ? Math.min(0.12, progress * 0.15) : progress * 0.4
+    // 深くなっても低音は控えめ（ヘッドホンで長く聴いても疲れず、眠りに入るころに重くならないように）
+    const baseSub = Math.min(0.12, progress * 0.15)
     subDroneGainRef.current.gain.setTargetAtTime(baseSub, now, resting ? 2.0 : 0.12)
   }, [progress, knobs.wind, focusMix, resting, arcOutro, graphId])
 
